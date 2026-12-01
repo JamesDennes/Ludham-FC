@@ -342,12 +342,15 @@
   }
   .tab[aria-selected="true"] { color: var(--paper); }
   .tablist.many .tab { font-size: 13px; letter-spacing: .05em; }
-  .tablist.lots .tab { font-size: 11px; letter-spacing: .02em; }
-  .tab[data-tab="live"] { color: #F08A78; }
-  .tab[data-tab="live"][aria-selected="true"] { color: var(--paper); }
-  .tab[data-tab="live"]::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 4px 1px 0; border-radius: 50%; background: #E0533C; vertical-align: middle; animation: livepulse 1.6s ease-in-out infinite; }
-  @keyframes livepulse { 50% { opacity: .35; } }
-  @media (prefers-reduced-motion: reduce) { .tab[data-tab="live"]::before { animation: none; } }
+  .tablist.lots .tab { font-size: 12px; letter-spacing: .03em; }
+  /* the manager's LIVE button: a red circle in the middle, raised out of the top of the bar */
+  .tab.live-fab { position: relative; z-index: 2; align-self: start; justify-self: center; width: 64px; height: 64px; margin-top: -24px; padding: 0;
+    border-radius: 50%; border: 4px solid var(--paper); background: #C8402B; color: #fff; box-shadow: 0 4px 14px rgba(10,34,64,.28);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 14px; letter-spacing: .08em; }
+  .tab.live-fab::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: livepulse 1.6s ease-in-out infinite; }
+  .tab.live-fab[aria-selected="true"] { color: #fff; background: #A93220; box-shadow: 0 0 0 2px #fff inset, 0 4px 14px rgba(10,34,64,.28); }
+  @keyframes livepulse { 50% { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) { .tab.live-fab::before { animation: none; } }
   .tab:focus-visible { outline: 3px solid var(--paper); outline-offset: -4px; }
   .tab-ink { position: absolute; left: 0; bottom: 12px; width: 25%; z-index: 0; display: flex; justify-content: center; pointer-events: none; transition: transform .45s cubic-bezier(.3,1.25,.5,1); }
   .tab-ink::before { content: ""; width: 26px; height: 3px; background: var(--paper); }
@@ -2265,18 +2268,26 @@ function buildNav() {
   if (liveGame()) TABS.splice(3, 0, "live");   // the manager's LIVE tab, in the middle, on match days only
   const list = $(".tablist");
   list.querySelectorAll(".tab").forEach(b => b.remove());
-  list.style.gridTemplateColumns = `repeat(${TABS.length}, 1fr)`;
+  const live = TABS.includes("live");
+  list.style.gridTemplateColumns = live ? "repeat(3, 1fr) 72px repeat(3, 1fr)" : `repeat(${TABS.length}, 1fr)`;
   list.classList.toggle("many", TABS.length > 4);
   list.classList.toggle("lots", TABS.length > 6);
   $(".tab-ink").style.width = `${100 / TABS.length}%`;
   TABS.forEach(id => {
     const b = document.createElement("button");
-    b.className = "tab"; b.type = "button"; b.setAttribute("role", "tab");
+    b.className = id === "live" ? "tab live-fab" : "tab"; b.type = "button"; b.setAttribute("role", "tab");
     b.id = "tab-" + id; b.setAttribute("aria-controls", id); b.dataset.tab = id; b.textContent = TAB_LABELS[id];
     b.addEventListener("click", () => show(id, true));
     list.appendChild(b);
   });
 }
+function placeInk(tab) {
+  const ink = $(".tab-ink"), b = $(`.tab[data-tab="${tab}"]`);
+  if (!TABS.includes("live")) { ink.style.opacity = ""; ink.style.width = `${100 / TABS.length}%`; ink.style.transform = `translateX(${TABS.indexOf(tab) * 100}%)`; return; }
+  ink.style.opacity = tab === "live" || !b ? "0" : "";   // the LIVE circle shows its own selected state
+  if (b && b.offsetWidth) { ink.style.width = b.offsetWidth + "px"; ink.style.transform = `translateX(${b.offsetLeft}px)`; }
+}
+window.addEventListener("resize", () => { const t = $('.tab[aria-selected="true"]'); if (t && DATA) placeInk(t.dataset.tab); });
 function show(id, push) {
   let panel = id, tab = id;
   const m = /^match-(\d{4}-\d{2}-\d{2})$/.exec(id || "");
@@ -2287,7 +2298,7 @@ function show(id, push) {
     b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1;
   });
   document.querySelectorAll("[role=tabpanel]").forEach(p => p.classList.toggle("active", p.id === panel));
-  $(".tab-ink").style.transform = `translateX(${TABS.indexOf(tab) * 100}%)`;
+  placeInk(tab);
   play($("#" + panel));
   if (DATA && DATA.role !== "admin") {
     const view = `/${DATA.role || "players"}/${panel === "match" ? "match-report" : panel}`;
