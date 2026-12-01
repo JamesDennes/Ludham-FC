@@ -3,14 +3,19 @@
 //   GET  /score  the latest score sent from the touchline (public: score and opponent only)
 //   POST /score  admin (or manager) sends a score update / half time / full time, with an optional alert to everyone
 //   DELETE /score  clear it once /ludham-update has turned it into the proper result
+//   POST /result   admin (or manager) saves a full-time result with squad, scorers, assists, MOTM and Supporters' Player
+//   POST /results  any club password: the saved results not yet written into the site (the app shows them straight away)
+//   DELETE /result admin only: remove a saved result once the scheduled check has written it into the site
 //   POST /test   admin only: a test alert to James's own phone, to check the set-up
 // Settings in Cloudflare (never in this file):
-//   secrets  ONESIGNAL_KEY, ADMIN_HASH, MANAGER_HASH (sha-256 hex of "ludham-subs:" + that password in capitals)
+//   secrets  ONESIGNAL_KEY, ADMIN_HASH, MANAGER_HASH, PLAYERS_HASH, SUPPORTERS_HASH
+//            (sha-256 hex of "ludham-subs:" + that password in capitals)
 //   KV       SCORES (namespace binding)
 const APP_ID = '39c65d59-3d4f-4668-8ed2-18a4032872cb';
 const ORIGIN = 'https://jamesdennes.github.io';
 const SITE = 'https://jamesdennes.github.io/Ludham-FC/';
 const NAME_RE = /^[A-Za-z][A-Za-z .'-]{0,39}$/;
+const SQUAD_RE = /^[A-Za-z][A-Za-z .'-]{0,39}( \((C|GK|VC)\))*$/;
 const OPP_RE = /^[A-Za-z0-9][A-Za-z0-9 .'()&-]{0,49}$/;
 const cors = {
   'Access-Control-Allow-Origin': ORIGIN,
@@ -27,7 +32,8 @@ async function sha256(text) {
 const asUuid = h => `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
 async function who(pw, env) {
   const h = await sha256('ludham-subs:' + String(pw || '').trim().toUpperCase());
-  return h === env.ADMIN_HASH ? 'admin' : h === env.MANAGER_HASH ? 'manager' : '';
+  return h === env.ADMIN_HASH ? 'admin' : h === env.MANAGER_HASH ? 'manager'
+    : h === env.PLAYERS_HASH ? 'players' : h === env.SUPPORTERS_HASH ? 'supporters' : '';
 }
 async function push(env, msg) {
   const r = await fetch('https://api.onesignal.com/notifications', {
@@ -70,7 +76,7 @@ async function score(req, env) {
   }
   let body;
   try { body = await req.json(); } catch { return reply({ error: 'bad request' }, 400); }
-  if (!(await who(body.pw, env))) return reply({ error: 'not allowed' }, 403);
+  if (!['admin', 'manager'].includes(await who(body.pw, env))) return reply({ error: 'not allowed' }, 403);
   if (req.method === 'DELETE') { await env.SCORES.delete('score'); return reply({ cleared: true }); }
 
   const us = Number(body.us), them = Number(body.them);
@@ -96,11 +102,51 @@ async function score(req, env) {
   return reply({ saved: s, alert });
 }
 
+// full-time details, kept until the scheduled check has written them into the site's encrypted data
+async function result(req, env) {
+  let body;
+  try { body = await req.json(); } catch { return reply({ error: 'bad request' }, 400); }
+  const role = await who(body.pw, env);
+  const all = (await env.SCORES.get('results', 'json')) || {};
+  const path = new URL(req.url).pathname.replace(/\/+$/, '');
+  if (path === '/results') {
+    if (!role) return reply({ error: 'not allowed' }, 403);
+    return reply({ results: Object.values(all) }, 200, { 'Cache-Control': 'no-store' });
+  }
+  if (req.method === 'DELETE') {
+    if (role !== 'admin') return reply({ error: 'not allowed' }, 403);
+    delete all[String(body.date || '')];
+    await env.SCORES.put('results', JSON.stringify(all));
+    return reply({ cleared: true });
+  }
+  if (!['admin', 'manager'].includes(role)) return reply({ error: 'not allowed' }, 403);
+  const us = Number(body.us), them = Number(body.them);
+  const opponent = String(body.opponent || '').trim(), date = String(body.date || '');
+  if (!Number.isInteger(us) || !Number.isInteger(them) || us < 0 || them < 0 || us > 30 || them > 30
+      || !OPP_RE.test(opponent) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return reply({ error: 'check the score and game' }, 400);
+  const squad = [...new Set((Array.isArray(body.squad) ? body.squad : []).map(n => String(n).trim()))].filter(n => SQUAD_RE.test(n)).slice(0, 25);
+  const plain = squad.map(n => n.replace(/\s*\([^)]*\)/g, '').trim());
+  const counts = (o, max) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {})
+    .map(([n, v]) => [String(n).trim(), Number(v)]).filter(([n, v]) => plain.includes(n) && Number.isInteger(v) && v > 0 && v <= max));
+  const goals = counts(body.goals, us), assists = counts(body.assists, us);
+  const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
+  if (sum(goals) > us || sum(assists) > us) return reply({ error: 'more goals or assists than Ludham scored' }, 400);
+  const pickOne = n => (plain.includes(String(n || '').trim()) ? String(n).trim() : '');
+  const r = { date, opponent, homeAway: body.homeAway === 'A' ? 'A' : 'H', score: `${us}-${them}`, squad, goals, assists,
+    motm: pickOne(body.motm), supporters: pickOne(body.supporters), by: role, at: new Date().toISOString() };
+  all[date] = r;
+  await env.SCORES.put('results', JSON.stringify(all));
+  // the touchline score follows the saved result, at full time
+  await env.SCORES.put('score', JSON.stringify({ date, opponent, homeAway: r.homeAway, us, them, stage: 'ft', at: r.at }));
+  return reply({ saved: r });
+}
+
 export default {
   async fetch(req, env) {
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
     const path = new URL(req.url).pathname.replace(/\/+$/, '');
     if (path === '/score') return score(req, env);
+    if ((path === '/result' && ['POST', 'DELETE'].includes(req.method)) || (path === '/results' && req.method === 'POST')) return result(req, env);
     if (path === '/test' && req.method === 'POST') {
       let body;
       try { body = await req.json(); } catch { return reply({ error: 'bad request' }, 400); }
