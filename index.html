@@ -1117,8 +1117,19 @@ const STATS = {
   goals:       { label: "Top goal scorers", sub: "Season 2026/27, all competitions" },
   assists:     { label: "Top assists",      sub: "Season 2026/27, all competitions" },
   appearances: { label: "Appearances",      sub: "Season 2026/27, all competitions" },
+  motm:        { label: "Man of the Match",  sub: "Season 2026/27, awards from match reports", awards: true },
+  supporters:  { label: "Supporters' Player", sub: "Season 2026/27, awards from match reports", awards: true },
   allTimeApps: { label: "All-time appearances", sub: "Current squad, every season for Ludham" }
 };
+/* MOTM and Supporters' Player totals, counted from each result's match report */
+function awardTally(key) {
+  const t = {};
+  (DATA.results || []).forEach(r => {
+    const n = r.report && r.report[key] ? cleanName(r.report[key]) : "";
+    if (n && !/^(n\/a|tbc|none|-)$/i.test(n)) t[n] = (t[n] || 0) + 1;
+  });
+  return t;
+}
 function renderStatsShell() {
   $("#stats").innerHTML = `
     <h2 class="panel-title display">Player Stats</h2>
@@ -1132,7 +1143,7 @@ function renderStatsShell() {
   renderStatList("goals");
 }
 function renderStatList(key) {
-  const list = Object.entries(DATA[key] || {})
+  const list = Object.entries((STATS[key].awards ? awardTally(key) : DATA[key]) || {})
     .map(([name, v]) => [name, Number(v) || 0]).filter(([, v]) => v >= 1)
     .sort((a, b) => b[1] - a[1] || bySurname(a[0], b[0]));
   const max = list.length ? list[0][1] : 1;
