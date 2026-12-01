@@ -546,11 +546,18 @@
   .locked .live-score { display: none !important; }
   .live-score .stamp.Live { color: #B3412E; border-color: #B3412E; }
   .live-score .note { margin-top: 8px; }
-  .ftd-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--rule); font-size: 15px; font-weight: 600; }
-  .ftd-row .sc-step b { min-width: 22px; text-align: center; }
-  .ftd-row .lbl { display: block; font: 600 10px/1 Inter, sans-serif; letter-spacing: .08em; color: var(--muted); text-align: center; margin-bottom: 3px; }
-  .ftd-pick { margin-top: 12px; }
-  .ftd-pick label { display: block; margin-bottom: 4px; }
+  .ftd-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin-top: 10px; }
+  .ftd-grid .pick { min-height: 34px; padding: 4px 6px; border-width: 1.5px; font-size: 12.5px; line-height: 1.15; }
+  .ftd-row { display: grid; grid-template-columns: minmax(0, 1fr) 92px 92px; gap: 8px; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--rule); font-size: 14px; font-weight: 600; }
+  .ftd-row.head { border-bottom: 0; padding: 10px 0 2px; font: 600 10px/1 Inter, sans-serif; letter-spacing: .08em; color: var(--muted); }
+  .ftd-row.head span + span { text-align: center; }
+  .ftd-row .sc-step { gap: 0; justify-content: center; }
+  .ftd-row .sc-step button { width: 30px; height: 30px; border-width: 1.5px; font-size: 17px; }
+  .ftd-row .sc-step b { min-width: 28px; font-size: 22px; }
+  .ftd-row .sc-step b.z { color: var(--muted); }
+  .ftd-picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+  .ftd-picks label { display: block; margin-bottom: 4px; font-size: 10px; }
+  .ftd-picks select { font-size: 13px; }
   .sc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
   .sc-row .nm { font: 400 26px/1 Anton, Impact, sans-serif; text-transform: uppercase; }
   .sc-step { display: flex; align-items: center; gap: 10px; }
@@ -1428,16 +1435,18 @@ async function renderFtDetails(g, site, s) {
   let played = Object.keys(tags), goals = { ...(rep.goals || {}) }, assists = { ...(rep.assists || {}) }, motm = rep.motm || "", supp = rep.supporters || "";
   box.innerHTML = `
     ${sectionHead("Full-time details")}
-    <p class="empty serif" style="margin-top:4px">Ludham ${us}–${them} ${esc(g.opponent)}. Tap who played, then add the goals and assists. Saving puts it in the app straight away; the match report is written by the next scheduled check.</p>
-    <div class="pick-grid" id="ftdSquad">${names.map(n => `<button type="button" class="pick" data-name="${esc(n)}">${nameHtml(n)}</button>`).join("")}</div>
+    <p class="empty serif" style="margin-top:4px">Ludham ${us}–${them} ${esc(g.opponent)}. Tap who played, then add goals and assists.</p>
+    <div class="ftd-grid" id="ftdSquad">${names.map(n => `<button type="button" class="pick" data-name="${esc(n)}">${nameHtml(n)}</button>`).join("")}</div>
     <p class="note" id="ftdCount"></p>
     <div id="ftdRows"></div>
     <p class="note" id="ftdSum"></p>
-    <div class="ftd-pick"><label class="caps" for="ftdMotm">Man of the Match</label><div class="select-wrap"><select id="ftdMotm"></select></div></div>
-    <div class="ftd-pick"><label class="caps" for="ftdSupp">Supporters' Player</label><div class="select-wrap"><select id="ftdSupp"></select></div></div>
+    <div class="ftd-picks">
+      <div><label class="caps" for="ftdMotm">Man of the Match</label><div class="select-wrap"><select id="ftdMotm"></select></div></div>
+      <div><label class="caps" for="ftdSupp">Supporters' Player</label><div class="select-wrap"><select id="ftdSupp"></select></div></div>
+    </div>
     <button type="button" class="btn" id="ftdGo" style="width:100%;justify-content:center;margin-top:14px">SAVE FULL-TIME DETAILS</button>
     <div id="ftdOut" aria-live="polite">${saved ? `<p class="note">Saved ${esc(new Date(saved.at).toLocaleString("en-GB", { weekday: "short", hour: "numeric", minute: "2-digit", hour12: true }))}. Change anything and save again.</p>` : ""}</div>`;
-  const step = (kind, n, v) => `<span><span class="lbl">${kind === "g" ? "GOALS" : "ASSISTS"}</span><span class="sc-step"><button type="button" data-ftd="${kind},${esc(n)},-1" aria-label="One fewer">−</button><b>${v || 0}</b><button type="button" data-ftd="${kind},${esc(n)},1" aria-label="One more">+</button></span></span>`;
+  const step = (kind, n, v) => `<span class="sc-step"><button type="button" data-ftd="${kind},${esc(n)},-1" aria-label="One fewer ${kind === "g" ? "goal" : "assist"} for ${esc(n)}">−</button><b class="${v ? "" : "z"}">${v || 0}</b><button type="button" data-ftd="${kind},${esc(n)},1" aria-label="One more ${kind === "g" ? "goal" : "assist"} for ${esc(n)}">+</button></span>`;
   const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
   const paint = () => {
     goals = Object.fromEntries(Object.entries(goals).filter(([n, v]) => played.includes(n) && v > 0));
@@ -1446,7 +1455,7 @@ async function renderFtDetails(g, site, s) {
     box.querySelectorAll("#ftdSquad .pick").forEach(b => b.classList.toggle("on", played.includes(b.dataset.name)));
     $("#ftdCount").textContent = `${played.length} played`;
     const list = [...played].sort(bySurname);
-    $("#ftdRows").innerHTML = list.map(n => `<div class="ftd-row"><span>${nameHtml(n)}</span>${step("g", n, goals[n])}${step("a", n, assists[n])}</div>`).join("");
+    $("#ftdRows").innerHTML = (list.length ? `<div class="ftd-row head"><span>PLAYER</span><span>GOALS</span><span>ASSISTS</span></div>` : "") + list.map(n => `<div class="ftd-row"><span>${nameHtml(n)}</span>${step("g", n, goals[n])}${step("a", n, assists[n])}</div>`).join("");
     const gs = sum(goals), as = sum(assists);
     $("#ftdSum").textContent = `Goals ${gs} of ${us} · Assists ${as}` + (gs < us ? ` · ${us - gs} goal${us - gs > 1 ? "s" : ""} not given to anyone (own goal or unknown)` : "");
     const opts = sel => `<option value="">Not chosen yet</option>` + list.map(n => `<option ${n === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
