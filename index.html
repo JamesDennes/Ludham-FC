@@ -39,8 +39,9 @@
     --navy: #14437B;
     --muted: #4F5B6E;
     --rule: #C9C1B4;
-    --nav-h: 66px;
-    --safe: env(safe-area-inset-bottom, 0px);
+    --nav-h: 54px;
+    /* the iPhone home-bar gap under the tabs: most of it, not all, so the bar isn't a big block of blue */
+    --safe: max(calc(env(safe-area-inset-bottom, 0px) - 14px), 0px);
   }
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; overflow-x: hidden; overflow-x: clip; }
@@ -347,15 +348,15 @@
   .live-strip i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: livepulse 1.6s ease-in-out infinite; }
   .live-strip[aria-selected="true"] { background: #A93220; }
   .live-strip:focus-visible { outline: 3px solid #fff; outline-offset: -4px; }
-  html.live-on { --nav-h: 50px; }
+  html.live-on { --nav-h: 46px; }
   html.live-on .live-strip { display: flex; }
   html.live-on body { padding-bottom: calc(var(--nav-h) + 30px + var(--safe)); }
-  html.live-on .tab-ink { bottom: 7px; }
+  html.live-on .tab-ink { bottom: 6px; }
   html.live-on .getapp { bottom: calc(var(--nav-h) + 30px + var(--safe) + 12px); }
   @keyframes livepulse { 50% { opacity: .3; } }
   @media (prefers-reduced-motion: reduce) { .live-strip i { animation: none; } }
   .tab:focus-visible { outline: 3px solid var(--paper); outline-offset: -4px; }
-  .tab-ink { position: absolute; left: 0; bottom: 12px; width: 25%; z-index: 0; display: flex; justify-content: center; pointer-events: none; transition: transform .45s cubic-bezier(.3,1.25,.5,1); }
+  .tab-ink { position: absolute; left: 0; bottom: 8px; width: 25%; z-index: 0; display: flex; justify-content: center; pointer-events: none; transition: transform .45s cubic-bezier(.3,1.25,.5,1); }
   .tab-ink::before { content: ""; width: 26px; height: 3px; background: var(--paper); }
 
   /* Lock screen */
