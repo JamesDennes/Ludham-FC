@@ -342,15 +342,19 @@
   }
   .tab[aria-selected="true"] { color: var(--paper); }
   .tablist.many .tab { font-size: 13px; letter-spacing: .05em; }
-  .tablist.lots .tab { font-size: 12px; letter-spacing: .03em; }
-  /* the manager's LIVE button: a red circle in the middle, raised out of the top of the bar */
-  .tab.live-fab { position: relative; z-index: 2; align-self: start; justify-self: center; width: 50px; height: 50px; margin-top: -16px; padding: 0;
-    border-radius: 50%; border: 3px solid var(--paper); background: #C8402B; color: #fff; box-shadow: 0 3px 10px rgba(10,34,64,.25);
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; letter-spacing: .06em; }
-  .tab.live-fab::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: #fff; animation: livepulse 1.6s ease-in-out infinite; }
-  .tab.live-fab[aria-selected="true"] { color: #fff; background: #A93220; box-shadow: 0 0 0 2px #fff inset, 0 3px 10px rgba(10,34,64,.25); }
+  /* the manager's match-day strip, on top of a slimmer tab bar */
+  .live-strip { display: none; width: 100%; height: 30px; border: 0; padding: 0 12px; background: #C8402B; color: #fff; align-items: center; justify-content: center; gap: 8px; font: 600 12.5px/1 Inter, sans-serif; cursor: pointer; }
+  .live-strip b { font: 400 13px/1 Anton, Impact, sans-serif; letter-spacing: .08em; }
+  .live-strip i { width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: livepulse 1.6s ease-in-out infinite; }
+  .live-strip[aria-selected="true"] { background: #A93220; }
+  .live-strip:focus-visible { outline: 3px solid #fff; outline-offset: -4px; }
+  html.live-on { --nav-h: 50px; }
+  html.live-on .live-strip { display: flex; }
+  html.live-on body { padding-bottom: calc(var(--nav-h) + 30px + var(--safe)); }
+  html.live-on .tab-ink { bottom: 7px; }
+  html.live-on .getapp { bottom: calc(var(--nav-h) + 30px + var(--safe) + 12px); }
   @keyframes livepulse { 50% { opacity: .3; } }
-  @media (prefers-reduced-motion: reduce) { .tab.live-fab::before { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .live-strip i { animation: none; } }
   .tab:focus-visible { outline: 3px solid var(--paper); outline-offset: -4px; }
   .tab-ink { position: absolute; left: 0; bottom: 12px; width: 25%; z-index: 0; display: flex; justify-content: center; pointer-events: none; transition: transform .45s cubic-bezier(.3,1.25,.5,1); }
   .tab-ink::before { content: ""; width: 26px; height: 3px; background: var(--paper); }
@@ -690,6 +694,7 @@
 </div>
 
 <nav class="tabs" aria-label="Sections">
+  <button type="button" class="live-strip" id="liveStrip" aria-controls="live" aria-selected="false"><i aria-hidden="true"></i><b>MATCH DAY</b><span id="liveStripText">Tap to send the score</span></button>
   <div class="tablist" role="tablist">
     <span class="tab-ink" aria-hidden="true"></span>
   </div>
@@ -2265,29 +2270,31 @@ function buildNav() {
   TABS = DATA.role === "admin" ? ["visitors", "check", "score", "history", "signups", "access"] : ["next", "fixtures", "table", "stats"];
   if (DATA.fines) TABS.push("fines");
   if (DATA.role === "manager") TABS.push("manager");
-  if (liveGame()) TABS.splice(3, 0, "live");   // the manager's LIVE tab, in the middle, on match days only
-  const list = $(".tablist");
+  const live = !!liveGame();   // the manager's match-day strip above the tabs, on match days only
+  if (live) TABS.push("live");
+  document.documentElement.classList.toggle("live-on", live);
+  const list = $(".tablist"), bar = TABS.filter(t => t !== "live");
   list.querySelectorAll(".tab").forEach(b => b.remove());
-  const live = TABS.includes("live");
-  list.style.gridTemplateColumns = live ? "repeat(3, 1fr) 58px repeat(3, 1fr)" : `repeat(${TABS.length}, 1fr)`;
-  list.classList.toggle("many", TABS.length > 4);
-  list.classList.toggle("lots", TABS.length > 6);
-  $(".tab-ink").style.width = `${100 / TABS.length}%`;
-  TABS.forEach(id => {
+  list.style.gridTemplateColumns = `repeat(${bar.length}, 1fr)`;
+  list.classList.toggle("many", bar.length > 4);
+  $(".tab-ink").style.width = `${100 / bar.length}%`;
+  bar.forEach(id => {
     const b = document.createElement("button");
-    b.className = id === "live" ? "tab live-fab" : "tab"; b.type = "button"; b.setAttribute("role", "tab");
+    b.className = "tab"; b.type = "button"; b.setAttribute("role", "tab");
     b.id = "tab-" + id; b.setAttribute("aria-controls", id); b.dataset.tab = id; b.textContent = TAB_LABELS[id];
     b.addEventListener("click", () => show(id, true));
     list.appendChild(b);
   });
 }
 function placeInk(tab) {
-  const ink = $(".tab-ink"), b = $(`.tab[data-tab="${tab}"]`);
-  if (!TABS.includes("live")) { ink.style.opacity = ""; ink.style.width = `${100 / TABS.length}%`; ink.style.transform = `translateX(${TABS.indexOf(tab) * 100}%)`; return; }
-  ink.style.opacity = tab === "live" || !b ? "0" : "";   // the LIVE circle shows its own selected state
-  if (b && b.offsetWidth) { ink.style.width = b.offsetWidth + "px"; ink.style.transform = `translateX(${b.offsetLeft}px)`; }
+  const ink = $(".tab-ink"), bar = TABS.filter(t => t !== "live");
+  ink.style.opacity = tab === "live" ? "0" : "";   // the match-day strip shows its own selected state
+  ink.style.width = `${100 / bar.length}%`;
+  if (tab !== "live") ink.style.transform = `translateX(${bar.indexOf(tab) * 100}%)`;
+  $("#liveStrip").setAttribute("aria-selected", tab === "live");
+  $("#liveStripText").textContent = tab === "live" ? "Sending the score" : "Tap to send the score";
 }
-window.addEventListener("resize", () => { const t = $('.tab[aria-selected="true"]'); if (t && DATA) placeInk(t.dataset.tab); });
+$("#liveStrip").addEventListener("click", () => show("live", true));
 function show(id, push) {
   let panel = id, tab = id;
   const m = /^match-(\d{4}-\d{2}-\d{2})$/.exec(id || "");
