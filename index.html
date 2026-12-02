@@ -344,11 +344,11 @@
   .tablist.many .tab { font-size: 13px; letter-spacing: .05em; }
   .tablist.lots .tab { font-size: 12px; letter-spacing: .03em; }
   /* the manager's LIVE button: a red circle in the middle, raised out of the top of the bar */
-  .tab.live-fab { position: relative; z-index: 2; align-self: start; justify-self: center; width: 64px; height: 64px; margin-top: -24px; padding: 0;
-    border-radius: 50%; border: 4px solid var(--paper); background: #C8402B; color: #fff; box-shadow: 0 4px 14px rgba(10,34,64,.28);
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 14px; letter-spacing: .08em; }
-  .tab.live-fab::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: livepulse 1.6s ease-in-out infinite; }
-  .tab.live-fab[aria-selected="true"] { color: #fff; background: #A93220; box-shadow: 0 0 0 2px #fff inset, 0 4px 14px rgba(10,34,64,.28); }
+  .tab.live-fab { position: relative; z-index: 2; align-self: start; justify-self: center; width: 50px; height: 50px; margin-top: -16px; padding: 0;
+    border-radius: 50%; border: 3px solid var(--paper); background: #C8402B; color: #fff; box-shadow: 0 3px 10px rgba(10,34,64,.25);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; letter-spacing: .06em; }
+  .tab.live-fab::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: #fff; animation: livepulse 1.6s ease-in-out infinite; }
+  .tab.live-fab[aria-selected="true"] { color: #fff; background: #A93220; box-shadow: 0 0 0 2px #fff inset, 0 3px 10px rgba(10,34,64,.25); }
   @keyframes livepulse { 50% { opacity: .3; } }
   @media (prefers-reduced-motion: reduce) { .tab.live-fab::before { animation: none; } }
   .tab:focus-visible { outline: 3px solid var(--paper); outline-offset: -4px; }
@@ -2269,7 +2269,7 @@ function buildNav() {
   const list = $(".tablist");
   list.querySelectorAll(".tab").forEach(b => b.remove());
   const live = TABS.includes("live");
-  list.style.gridTemplateColumns = live ? "repeat(3, 1fr) 72px repeat(3, 1fr)" : `repeat(${TABS.length}, 1fr)`;
+  list.style.gridTemplateColumns = live ? "repeat(3, 1fr) 58px repeat(3, 1fr)" : `repeat(${TABS.length}, 1fr)`;
   list.classList.toggle("many", TABS.length > 4);
   list.classList.toggle("lots", TABS.length > 6);
   $(".tab-ink").style.width = `${100 / TABS.length}%`;
