@@ -335,7 +335,7 @@
     background: var(--ink); padding-bottom: var(--safe);
     box-shadow: 0 -4px 18px rgba(10,34,64,.18);
   }
-  .tablist { position: relative; display: grid; grid-template-columns: repeat(4, auto); justify-content: center; column-gap: 2px; max-width: 560px; margin: 0 auto; height: var(--nav-h); }
+  .tablist { position: relative; display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; width: calc(100% - 40px); max-width: 500px; margin: 0 auto; height: var(--nav-h); }
   .tab {
     appearance: none; border: 0; background: transparent; color: #A9B6CB; cursor: pointer;
     font-family: Anton, Impact, sans-serif; font-size: 15px; letter-spacing: .1em; line-height: 1.1; padding: 0 2px;
@@ -343,9 +343,9 @@
   }
   .tab[aria-selected="true"] { color: var(--paper); }
   .tablist.many .tab { font-size: 13px; letter-spacing: .05em; }
-  .tablist .tab { padding: 0 10px; }   /* names grouped in the middle, with room either side */
-  .tablist.many .tab { padding: 0 clamp(2px, 1.6vw, 8px); }
-  @media (max-width: 340px) { .tablist.many .tab { font-size: 12px; letter-spacing: .03em; } }
+  /* every login's tabs span the same width, with the same space at the edges */
+  .tablist .tab, .tablist.many .tab { padding: 0 4px; font-size: 14.5px; letter-spacing: .05em; }
+  @media (max-width: 340px) { .tablist .tab, .tablist.many .tab { padding: 0 2px; font-size: 12.5px; letter-spacing: .03em; } }
   /* the manager's match-day strip, on top of a slimmer tab bar */
   .live-strip { display: none; width: 100%; height: 30px; border: 0; padding: 0 12px; background: #C8402B; color: #fff; align-items: center; justify-content: center; gap: 8px; font: 600 13px/1 Inter, sans-serif; letter-spacing: .01em; cursor: pointer; }
   .live-strip i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: livepulse 1.6s ease-in-out infinite; }
