@@ -343,9 +343,8 @@
   .tab[aria-selected="true"] { color: var(--paper); }
   .tablist.many .tab { font-size: 13px; letter-spacing: .05em; }
   /* the manager's match-day strip, on top of a slimmer tab bar */
-  .live-strip { display: none; width: 100%; height: 30px; border: 0; padding: 0 12px; background: #C8402B; color: #fff; align-items: center; justify-content: center; gap: 8px; font: 600 12.5px/1 Inter, sans-serif; cursor: pointer; }
-  .live-strip b { font: 400 13px/1 Anton, Impact, sans-serif; letter-spacing: .08em; }
-  .live-strip i { width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: livepulse 1.6s ease-in-out infinite; }
+  .live-strip { display: none; width: 100%; height: 30px; border: 0; padding: 0 12px; background: #C8402B; color: #fff; align-items: center; justify-content: center; gap: 8px; font: 600 13px/1 Inter, sans-serif; letter-spacing: .01em; cursor: pointer; }
+  .live-strip i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: livepulse 1.6s ease-in-out infinite; }
   .live-strip[aria-selected="true"] { background: #A93220; }
   .live-strip:focus-visible { outline: 3px solid #fff; outline-offset: -4px; }
   html.live-on { --nav-h: 50px; }
@@ -694,7 +693,7 @@
 </div>
 
 <nav class="tabs" aria-label="Sections">
-  <button type="button" class="live-strip" id="liveStrip" aria-controls="live" aria-selected="false"><i aria-hidden="true"></i><b>MATCH DAY</b><span id="liveStripText">Tap to send the score</span></button>
+  <button type="button" class="live-strip" id="liveStrip" aria-controls="live" aria-selected="false"><i aria-hidden="true"></i><span id="liveStripText">Match Day – Tap to send the score</span></button>
   <div class="tablist" role="tablist">
     <span class="tab-ink" aria-hidden="true"></span>
   </div>
@@ -2292,7 +2291,7 @@ function placeInk(tab) {
   ink.style.width = `${100 / bar.length}%`;
   if (tab !== "live") ink.style.transform = `translateX(${bar.indexOf(tab) * 100}%)`;
   $("#liveStrip").setAttribute("aria-selected", tab === "live");
-  $("#liveStripText").textContent = tab === "live" ? "Sending the score" : "Tap to send the score";
+  $("#liveStripText").textContent = tab === "live" ? "Match Day – Sending the score" : "Match Day – Tap to send the score";
 }
 $("#liveStrip").addEventListener("click", () => show("live", true));
 function show(id, push) {
