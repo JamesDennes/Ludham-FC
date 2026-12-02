@@ -345,6 +345,8 @@
   .tablist.many .tab { font-size: 13px; letter-spacing: .05em; }
   /* every login's tabs span the same width, with the same space at the edges */
   .tablist .tab, .tablist.many .tab { padding: 0 4px; font-size: 14.5px; letter-spacing: .05em; }
+  /* supporters' four tabs: the same gaps as the players' bar, centred, rather than stretched to the edges */
+  .tablist.few { justify-content: center; column-gap: clamp(24px, calc((100vw - 375px) * .25 + 24px), 40px); }
   @media (max-width: 340px) { .tablist .tab, .tablist.many .tab { padding: 0 2px; font-size: 12.5px; letter-spacing: .03em; } }
   /* the manager's match-day strip, on top of a slimmer tab bar */
   .live-strip { display: none; width: 100%; height: 30px; border: 0; padding: 0 12px; background: #C8402B; color: #fff; align-items: center; justify-content: center; gap: 8px; font: 600 13px/1 Inter, sans-serif; letter-spacing: .01em; cursor: pointer; }
@@ -2280,6 +2282,7 @@ function buildNav() {
   list.querySelectorAll(".tab").forEach(b => b.remove());
   list.style.gridTemplateColumns = `repeat(${bar.length}, auto)`;
   list.classList.toggle("many", bar.length > 4);
+  list.classList.toggle("few", bar.length <= 4);
   $(".tab-ink").style.width = `${100 / bar.length}%`;
   bar.forEach(id => {
     const b = document.createElement("button");
