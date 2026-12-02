@@ -333,6 +333,7 @@
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
     background: var(--ink); padding-bottom: var(--safe);
     box-shadow: 0 -4px 18px rgba(10,34,64,.18);
+    cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   }
   .tablist { position: relative; display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; width: calc(100% - 40px); max-width: 500px; margin: 0 auto; height: var(--nav-h); }
   .tab {
@@ -2287,7 +2288,6 @@ function buildNav() {
     const b = document.createElement("button");
     b.className = "tab"; b.type = "button"; b.setAttribute("role", "tab");
     b.id = "tab-" + id; b.setAttribute("aria-controls", id); b.dataset.tab = id; b.textContent = TAB_LABELS[id];
-    b.addEventListener("click", () => show(id, true));
     list.appendChild(b);
   });
 }
@@ -2301,6 +2301,20 @@ function placeInk(tab) {
   $("#liveStripText").textContent = tab === "live" ? "Match Day – Sending the score" : "Match Day – Tap to send the score";
 }
 $("#liveStrip").addEventListener("click", () => show("live", true));
+// a tap anywhere on the bar (the gaps between words, the edges, just under the words) goes to the nearest tab,
+// so a slightly-off tap never does nothing
+$("nav.tabs").addEventListener("click", e => {
+  if (e.target.closest(".live-strip")) return;
+  let b = e.target.closest(".tab");
+  if (!b) {
+    let best = Infinity;
+    document.querySelectorAll(".tablist .tab").forEach(t => {
+      const r = t.getBoundingClientRect(), d = Math.abs(e.clientX - (r.left + r.right) / 2);
+      if (d < best) { best = d; b = t; }
+    });
+  }
+  if (b) show(b.dataset.tab, true);
+});
 window.addEventListener("resize", () => { const t = $('.tab[aria-selected="true"]'); if (t && DATA) placeInk(t.dataset.tab); });
 if (document.fonts) document.fonts.ready.then(() => { const t = $('.tab[aria-selected="true"]'); if (t && DATA) placeInk(t.dataset.tab); });
 function show(id, push) {
