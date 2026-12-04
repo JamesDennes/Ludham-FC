@@ -1354,7 +1354,7 @@ async function loadPending(s) {
   if (/^match-/.test(location.hash.slice(1))) show(location.hash.slice(1));
 }
 /* The manager's LIVE tab: from 9am on match day, and for 4 days after a game that has a result (or a full-time score) */
-const LIVE_TAB = false;   // manager LIVE tab: switch on when James says
+const LIVE_TAB = true;    // manager LIVE tab: switched on by James, 4 Dec 2026
 function liveGame() {
   if (!LIVE_TAB || !BASE || !DATA || DATA.role !== "manager") return "";
   const now = new Date(), today = isoDay(now), m = BASE.nextMatch || {};
