@@ -1359,7 +1359,8 @@ function liveGame() {
   if (!LIVE_TAB || !BASE || !DATA || DATA.role !== "manager") return "";
   const now = new Date(), today = isoDay(now), m = BASE.nextMatch || {};
   if (m.date === today && now.getHours() >= 9) return m.date;
-  const r = (DATA.results || []).filter(x => x.date < today && (parseDate(today) - parseDate(x.date)) / 864e5 <= 4).sort((a, b) => b.date.localeCompare(a.date))[0];
+  // after the game, the strip stays for two more days (Saturday game: until the end of Monday) so details can be fixed
+  const r = (DATA.results || []).filter(x => x.date < today && (parseDate(today) - parseDate(x.date)) / 864e5 <= 2).sort((a, b) => b.date.localeCompare(a.date))[0];
   return r ? r.date : "";
 }
 function refreshLiveTab() {
