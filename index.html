@@ -1427,12 +1427,21 @@ function renderScore(el = $("#score")) {
   }));
   el.querySelectorAll("[data-stage]").forEach(b => b.addEventListener("click", () => { stage = b.dataset.stage; touched = true; paint(); }));
   const showNow = async () => {
-    let s = null; try { s = await (await fetch(SCORE_URL, { cache: "no-store" })).json(); } catch (e) {}
+    // give up after 8 seconds (a weak signal at the ground, or the phone pausing the app), rather than "Checking…" for ever
+    let s = null;
+    try {
+      const ac = new AbortController(), t = setTimeout(() => ac.abort(), 8000);
+      s = await (await fetch(SCORE_URL, { cache: "no-store", signal: ac.signal })).json(); clearTimeout(t);
+    } catch (e) {}
+    if (!el.isConnected || !el.contains($("#scNow"))) return;
+    if (s && s.stage && s.date !== g.date) s = {};   // a score left over from an earlier game isn't this game's
     // carry on from the last score sent for this game, so a new goal is just one tap
     if (s && s.stage && s.date === g.date && !touched) { us = s.us; them = s.them; stage = s.stage === "ft" ? "ft" : "live"; paint(); }
     $("#scNow").innerHTML = s && s.stage
       ? `<div class="fine-row"><span class="name">${esc(s.stage === "ft" ? "Full time" : s.stage === "ht" ? "Half time" : "Live")}: ${esc(CLUB)} ${s.us}–${s.them} ${esc(s.opponent)}<small>sent ${esc(new Date(s.at).toLocaleString("en-GB", { weekday: "short", hour: "numeric", minute: "2-digit", hour12: true }).replace(/\s(am|pm)$/i, "$1"))}</small></span><span></span><button type="button" class="linkbtn" id="scClear">Clear</button></div>`
-      : `<p class="empty">${s ? "Nothing showing." : "Couldn't check just now."}</p>`;
+      : s ? `<p class="empty">Nothing showing yet.</p>`
+      : `<p class="empty">Couldn't check – no signal? <button type="button" class="linkbtn" id="scRetry">Try again</button></p>`;
+    const rt = $("#scRetry"); if (rt) rt.addEventListener("click", () => { $("#scNow").innerHTML = `<p class="empty">Checking…</p>`; showNow(); });
     if (s && s.stage === "ft" && s.date === g.date) renderFtDetails(g, site, s);
     else if ((site.results || []).some(r => r.date === g.date)) renderFtDetails(g, site, null);
     else $("#ftd").innerHTML = "";
@@ -1453,8 +1462,13 @@ function renderScore(el = $("#score")) {
     } catch (e) { out.innerHTML = `<p class="note">No signal – couldn't send. Try again when you're back online.</p>`; }
     go.disabled = false; go.textContent = "SEND"; showNow();
   });
+  el._recheck = showNow;   // checked again each time this screen is opened, and when the app comes back on screen
   paint(); showNow();
 }
+document.addEventListener("visibilitychange", () => {
+  const on = document.querySelector("[role=tabpanel].active");
+  if (document.visibilityState === "visible" && on && on._recheck) on._recheck();
+});
 /* ---------- Full-time details: after full time, pick who played, scored and assisted (saved through the go-between) ---------- */
 async function renderFtDetails(g, site, s) {
   const box = $("#ftd");
@@ -2330,6 +2344,7 @@ function show(id, push) {
   document.querySelectorAll("[role=tabpanel]").forEach(p => p.classList.toggle("active", p.id === panel));
   placeInk(tab);
   play($("#" + panel));
+  if ($("#" + panel)._recheck) $("#" + panel)._recheck();
   if (DATA && DATA.role !== "admin") {
     const view = `/${DATA.role || "players"}/${panel === "match" ? "match-report" : panel}`;
     if (view !== lastTracked) { lastTracked = view; track(view, `${DATA.role || "players"}: ${panel === "match" ? "match report" : (TAB_LABELS[panel] || panel).toLowerCase()}`); }
