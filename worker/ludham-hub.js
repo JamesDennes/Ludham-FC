@@ -25,6 +25,9 @@ const cors = {
 const reply = (body, status = 200, extra = {}) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json', ...extra } });
 
+// the scheduled results runner sends the password in a header that the cloud proxy fills in, so it never appears in a command
+const withKey = (req, body) => (body && typeof body === 'object' && !body.pw && req.headers.get('X-Ludham-Key') ? { ...body, pw: req.headers.get('X-Ludham-Key') } : body);
+
 async function sha256(text) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -76,6 +79,7 @@ async function score(req, env) {
   }
   let body;
   try { body = await req.json(); } catch { return reply({ error: 'bad request' }, 400); }
+  body = withKey(req, body);
   if (!['admin', 'manager'].includes(await who(body.pw, env))) return reply({ error: 'not allowed' }, 403);
   if (req.method === 'DELETE') { await env.SCORES.delete('score'); return reply({ cleared: true }); }
 
@@ -106,6 +110,7 @@ async function score(req, env) {
 async function result(req, env) {
   let body;
   try { body = await req.json(); } catch { return reply({ error: 'bad request' }, 400); }
+  body = withKey(req, body);
   const role = await who(body.pw, env);
   const all = (await env.SCORES.get('results', 'json')) || {};
   const path = new URL(req.url).pathname.replace(/\/+$/, '');
@@ -150,6 +155,7 @@ export default {
     if (path === '/test' && req.method === 'POST') {
       let body;
       try { body = await req.json(); } catch { return reply({ error: 'bad request' }, 400); }
+  body = withKey(req, body);
       if ((await who(body.pw, env)) !== 'admin') return reply({ error: 'not allowed' }, 403);
       const j = await push(env, { filters: [{ field: 'tag', key: 'admin', relation: '=', value: '1' }],
         headings: { en: 'Ludham FC (TEST)' }, contents: { en: 'Go-between test: score alerts are working ✓' }, url: SITE, name: 'hub-test' });
@@ -158,6 +164,7 @@ export default {
     if (path === '/subs' && req.method === 'POST') {
       let body;
       try { body = await req.json(); } catch { return reply({ error: 'bad request' }, 400); }
+  body = withKey(req, body);
       return subs(body, env);
     }
     return reply({ error: 'not found' }, 404);
