@@ -204,6 +204,10 @@
   .rank .bar i { display: block; height: 100%; background: var(--ink); transform-origin: left; }
   .rank.top .bar i { background: var(--navy); }
   .rank .val { font-family: Anton, Impact, sans-serif; font-size: 30px; min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+  .rank .val.small { font-size: 22px; white-space: nowrap; }
+  .team-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--rule); }
+  .team-row .caps { font-size: 11px; color: var(--muted); }
+  .team-row b { font: 600 16px/1.3 Inter, sans-serif; text-align: right; }
 
   /* Footer */
   footer { margin-top: 36px; padding: 16px 0 24px; border-top: 3px double var(--ink); text-align: center; }
@@ -1151,8 +1155,81 @@ const STATS = {
   motm:        { label: "Man of the Match",  sub: "Season 2026/27, awards from match reports", awards: true },
   supporters:  { label: "Supporters' Player", sub: "Season 2026/27, awards from match reports", awards: true },
   appearances: { label: "Appearances",      sub: "Season 2026/27, all competitions" },
-  allTimeApps: { label: "All-time appearances", sub: "Current squad, every season for Ludham" }
+  allTimeApps: { label: "All-time appearances", sub: "Current squad, every season for Ludham" },
+  team:        { label: "Team stats", sub: "Season 2026/27, all completed games", team: true },
+  involve:     { label: "Goal involvements", sub: "Goals plus assists, season 2026/27", calc: () => involvements() },
+  perGame:     { label: "Involvements per game", sub: "Goals plus assists per game, 5 or more games", calc: () => perGame(), fmt: v => v.toFixed(2) },
+  winRate:     { label: "Win rate when playing", sub: "Games won with them in the side, 5 or more games", calc: () => winRates(), fmt: v => v + "%" },
+  keeperCs:    { label: "Keeper clean sheets", sub: "Season 2026/27, games in goal without conceding", calc: () => keeperCleanSheets() },
+  hatTricks:   { label: "Hat-tricks", sub: "Season 2026/27, three or more goals in a game", calc: () => hatTricks() },
+  milestones:  { label: "Milestones coming up", sub: "Games to go to the next 50 for Ludham (within 10)", calc: () => milestones(), asc: true, fmt: v => v + " to go" }
 };
+/* ---------- worked-out stats, all from the results' match reports and the season lists ---------- */
+const played = () => (DATA.results || []).filter(r => /^\d+-\d+$/.test(r.score || "")).sort((a, b) => a.date.localeCompare(b.date));
+const outcome = r => { const [a, b] = r.score.split("-").map(Number); return a > b ? "W" : a === b ? "D" : "L"; };
+function involvements() {
+  const t = {};
+  [DATA.goals, DATA.assists].forEach(o => Object.entries(o || {}).forEach(([n, v]) => { t[n] = (t[n] || 0) + (Number(v) || 0); }));
+  return t;
+}
+function perGame() {
+  const t = {}, inv = involvements();
+  Object.entries(DATA.appearances || {}).forEach(([n, a]) => { if (a >= 5 && inv[n]) t[n] = Math.round(inv[n] / a * 100) / 100; });
+  return t;
+}
+function squadRecord() {   // each player's wins, draws and losses in the games they were in the squad for
+  const t = {};
+  played().forEach(r => ((r.report && r.report.squad) || []).forEach(n => {
+    const c = cleanName(n); t[c] = t[c] || { W: 0, D: 0, L: 0, gk: 0, gkCs: 0, cap: 0 }; t[c][outcome(r)]++;
+    if (/\(GK\)/.test(n)) { t[c].gk++; if (/-0$/.test(r.score)) t[c].gkCs++; }
+    if (/\(C\)/.test(n)) t[c].cap++;
+  }));
+  return t;
+}
+function winRates() {
+  const t = {};
+  Object.entries(squadRecord()).forEach(([n, x]) => { const gp = x.W + x.D + x.L; if (gp >= 5) t[n] = Math.round(x.W / gp * 100); });
+  return t;
+}
+function keeperCleanSheets() {
+  const t = {};
+  Object.entries(squadRecord()).forEach(([n, x]) => { if (x.gkCs) t[n] = x.gkCs; });
+  return t;
+}
+function hatTricks() {
+  const t = {};
+  played().forEach(r => Object.entries((r.report && r.report.goals) || {}).forEach(([n, v]) => { if (v >= 3) t[cleanName(n)] = (t[cleanName(n)] || 0) + 1; }));
+  return t;
+}
+function milestones() {
+  const t = {};
+  Object.entries(DATA.allTimeApps || {}).forEach(([n, a]) => { a = Number(a) || 0; const next = (Math.floor(a / 50) + 1) * 50; if (a >= 40 && next - a <= 10) t[n] = next - a; });
+  return t;
+}
+function teamStats() {
+  const R = played(); if (!R.length) return [];
+  const sc = r => r.score.split("-").map(Number), sum = (rs, i) => rs.reduce((s, r) => s + sc(r)[i], 0);
+  const rec = rs => { const c = { W: 0, D: 0, L: 0 }; rs.forEach(r => c[outcome(r)]++); return `W${c.W} D${c.D} L${c.L}`; };
+  const side = ha => { const rs = R.filter(r => isAway(r.homeAway) === (ha === "A")); return rs.length ? `${rec(rs)} · ${sum(rs, 0)}–${sum(rs, 1)}` : "–"; };
+  const best = [...R].sort((a, b) => (sc(b)[0] - sc(b)[1]) - (sc(a)[0] - sc(a)[1]) || sc(b)[0] - sc(a)[0])[0];
+  const caps = Object.entries(squadRecord()).filter(([, x]) => x.cap).sort((a, b) => b[1].cap - a[1].cap)[0];
+  const capRec = caps && (() => { const rs = R.filter(r => ((r.report && r.report.squad) || []).some(n => /\(C\)/.test(n) && cleanName(n) === caps[0])); return `${caps[0]}: ${rec(rs)}`; })();
+  const scorers = Object.values(DATA.goals || {}).filter(v => v > 0).length;
+  const used = Object.values(DATA.appearances || {}).filter(v => v > 0).length;
+  return [
+    ["Played", `${R.length} · ${rec(R)}`],
+    ["Goals per game", `${(sum(R, 0) / R.length).toFixed(1)} scored · ${(sum(R, 1) / R.length).toFixed(1)} conceded`],
+    ["Goals", `${sum(R, 0)} scored · ${sum(R, 1)} conceded`],
+    ["Clean sheets", String(R.filter(r => sc(r)[1] === 0).length)],
+    ["Home", side("H")],
+    ["Away", side("A")],
+    ["Last five", R.slice(-5).map(outcome).join(" ")],
+    ["Biggest win", best && sc(best)[0] > sc(best)[1] ? `${sc(best)[0]}–${sc(best)[1]} v ${best.opponent}` : "–"],
+    ...(capRec ? [["Captain's record", capRec]] : []),
+    ["Different scorers", String(scorers)],
+    ["Players used", String(used)]
+  ];
+}
 /* MOTM and Supporters' Player totals, counted from each result's match report */
 function awardTally(key) {
   const t = {};
@@ -1168,25 +1245,37 @@ function renderStatsShell() {
     <p class="panel-sub serif" id="statSub">Season 2026/27, all competitions</p>
     <div class="picker">
       <label for="statPick" class="caps">Show</label>
-      <div class="select-wrap"><select id="statPick">${Object.entries(STATS).map(([k, s]) => `<option value="${k}">${s.label}</option>`).join("")}</select></div>
+      <div class="select-wrap"><select id="statPick">${["goals", "assists", "involve", "perGame", "hatTricks", "motm", "supporters", "appearances", "allTimeApps", "milestones", "winRate", "keeperCs", "team"].map(k => `<option value="${k}">${STATS[k].label}</option>`).join("")}</select></div>
     </div>
     <div id="statList"></div>`;
   $("#statPick").addEventListener("change", e => renderStatList(e.target.value));
   renderStatList("goals");
 }
 function renderStatList(key) {
-  const list = Object.entries((STATS[key].awards ? awardTally(key) : DATA[key]) || {})
-    .map(([name, v]) => [name, Number(v) || 0]).filter(([, v]) => v >= 1)
-    .sort((a, b) => b[1] - a[1] || bySurname(a[0], b[0]));
-  const max = list.length ? list[0][1] : 1;
+  const S = STATS[key] || STATS.goals;
+  if (S.team) {
+    let rows = []; try { rows = teamStats(); } catch (e) {}
+    $("#statList").innerHTML = rows.length ? rows.map(([k, v]) => `<div class="team-row"><span class="caps">${esc(k)}</span><b>${esc(v)}</b></div>`).join("") : emptyLine("Nothing to show yet.");
+    $("#statSub").textContent = S.sub;
+    if ($("#stats").classList.contains("active")) play($("#stats"));
+    return;
+  }
+  let src = {};
+  try { src = (S.calc ? S.calc() : S.awards ? awardTally(key) : DATA[key]) || {}; } catch (e) {}
+  const list = Object.entries(src)
+    .map(([name, v]) => [name, Number(v) || 0]).filter(([, v]) => v > 0)
+    .sort((a, b) => (S.asc ? a[1] - b[1] : b[1] - a[1]) || bySurname(a[0], b[0]));
+  const max = list.length ? Math.max(...list.map(x => x[1])) : 1;
   let lastVal = null, lastRank = 0;
   $("#statList").innerHTML = list.length ? list.map(([name, v], i) => {
     const rank = v === lastVal ? lastRank : i + 1; lastVal = v; lastRank = rank;
+    const w = S.asc ? (11 - v) / 10 : v / max;   // milestones: the closer, the fuller the bar
     return `<div class="rank ${rank === 1 ? "top" : ""}"><div class="pos">${rank}</div>
-      <div><div class="name">${esc(name)}</div><div class="bar"><i style="width:${(v / max) * 100}%"></i></div></div>
-      <div class="val" data-v="${v}">${v}</div></div>`;
+      <div><div class="name">${esc(name)}</div><div class="bar"><i style="width:${w * 100}%"></i></div></div>
+      ${S.fmt ? `<div class="val small">${esc(S.fmt(v))}</div>` : `<div class="val" data-v="${v}">${v}</div>`}</div>`;
   }).join("") : emptyLine("Nothing to show yet.");
-  $("#statSub").textContent = STATS[key].sub;
+  $("#statSub").textContent = S.sub;
+  if (key === "milestones" && list.length) $("#statList").innerHTML += `<p class="note">${list.map(([n, v]) => `${esc(n)} is on ${esc(DATA.allTimeApps[n])}`).join(" · ")}</p>`;
   const rec = key === "allTimeApps" && DATA.records && DATA.records.appearances;
   if (rec && list.length) $("#statList").innerHTML += `<p class="note">Club record: ${esc(rec.name)}, ${esc(rec.n)} appearances</p>`;
   if ($("#stats").classList.contains("active")) play($("#stats"));
