@@ -2464,7 +2464,14 @@ const loaderDone = (async () => {
 })();
 </script>
 <script>
-if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
+if ('serviceWorker' in navigator) {
+  // look for a new version every time the app is opened or comes back on screen, and switch to it straight away
+  const had = !!navigator.serviceWorker.controller; let swapped = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !swapped) { swapped = true; location.reload(); } });
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {}));
+}
 
 /* ---------- back on screen after a while: reload if the club data has changed ---------- */
 (() => {
