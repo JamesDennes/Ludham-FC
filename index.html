@@ -573,6 +573,11 @@
   .ftd-row .sc-step button { width: 30px; height: 30px; border-width: 1.5px; font-size: 17px; }
   .ftd-row .sc-step b { min-width: 28px; font-size: 22px; }
   .ftd-row .sc-step b.z { color: var(--muted); }
+  .ftd-who { margin-top: 10px; }
+  /* the send button stays in view above the tabs while scrolling through the players */
+  .sc-send { position: sticky; bottom: calc(var(--nav-h) + var(--safe) + 6px); z-index: 5; margin-top: 14px; padding: 10px 0 8px; background: var(--paper); box-shadow: 0 -10px 12px -10px rgba(10,34,64,.25); }
+  html.live-on .sc-send { bottom: calc(var(--nav-h) + 30px + var(--safe) + 6px); }
+  .ftd-who summary { cursor: pointer; padding: 8px 0; font: 600 14px Inter, sans-serif; color: var(--navy); text-decoration: underline; }
   .ftd-picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
   .ftd-picks label { display: block; margin-bottom: 4px; font-size: 10px; }
   .ftd-picks select { font-size: 13px; }
@@ -1401,66 +1406,145 @@ function renderScore(el = $("#score")) {
       <p class="empty">Not switched on yet. It needs the Cloudflare go-between set up first – ask Claude.</p>`;
     return;
   }
-  // the next game, except in the few days after a game (so a full-time score and its details can still be sent or corrected), unless the next game is today
+  // the next game, except in the few days after a game (so the details can still be corrected), unless the next game is today
   const today = isoDay(new Date()), recent = [...(site.results || [])].filter(r => r.date <= today && (parseDate(today) - parseDate(r.date)) / 864e5 <= 4).sort((a, b) => b.date.localeCompare(a.date))[0];
   const g = { date: m.date, opponent: m.opponent, homeAway: m.homeAway };
   if (recent && m.date !== today) Object.assign(g, { date: recent.date, opponent: recent.opponent, homeAway: recent.homeAway });
   if (!g.date || !g.opponent) { el.innerHTML = `<h2 class="panel-title display">Score</h2><p class="empty">No game to send a score for.</p>`; return; }
-  let us = 0, them = 0, stage = "live", touched = false;
+  const done = (site.results || []).find(r => r.date === g.date);   // already in the results: correcting it afterwards
+
+  // what's on screen; "last" is what was last saved, to spot a new scorer for the alert
+  let us = 0, them = 0, stage = done ? "ft" : "live", touched = false;
+  let tags = {}, played = [], goals = {}, assists = {}, motm = "", supp = "", last = { goals: {}, assists: {} };
+  const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
+  const take = (src, score) => {
+    const sq = src.squad && src.squad.length ? src.squad : site.squad || [];
+    tags = {}; sq.forEach(n => { tags[cleanName(n)] = n; });
+    played = sq.map(cleanName); goals = { ...(src.goals || {}) }; assists = { ...(src.assists || {}) };
+    motm = src.motm || ""; supp = src.supporters || "";
+    if (score) { us = score[0]; them = score[1]; }
+    last = { goals: { ...goals }, assists: { ...assists } };
+  };
+  const doneScore = done && /^(\d+)-(\d+)$/.exec(done.score || "");
+  take((done && done.report) || {}, doneScore ? [+doneScore[1], +doneScore[2]] : null);
+
   el.innerHTML = `<h2 class="panel-title display">${el.id === "live" ? "Live" : "Score"}</h2>
     <p class="panel-sub serif">${esc(isAway(g.homeAway) ? `${g.opponent} v ${CLUB}` : `${CLUB} v ${g.opponent}`)} · ${esc(fmt(g.date, { weekday: "short", day: "numeric", month: "short" }))}</p>
     <div class="sc-row"><span class="nm">${esc(CLUB)}</span><span class="sc-step"><button type="button" data-sc="us,-1" aria-label="One fewer for ${esc(CLUB)}">−</button><b id="scUs">0</b><button type="button" data-sc="us,1" aria-label="One more for ${esc(CLUB)}">+</button></span></div>
     <div class="sc-row"><span class="nm">${esc(g.opponent)}</span><span class="sc-step"><button type="button" data-sc="them,-1" aria-label="One fewer for ${esc(g.opponent)}">−</button><b id="scThem">0</b><button type="button" data-sc="them,1" aria-label="One more for ${esc(g.opponent)}">+</button></span></div>
     <div class="sc-stage">${[["live", "SCORE UPDATE"], ["ht", "HALF TIME"], ["ft", "FULL TIME"]].map(([k, l]) => `<button type="button" class="pick" data-stage="${k}">${l}</button>`).join("")}</div>
-    <label class="remember" style="margin-top:14px;display:flex"><input type="checkbox" id="scAlert" checked> Send an alert to everyone</label>
-    <button type="button" class="btn" id="scGo" style="width:100%;justify-content:center;margin-top:12px">SEND</button>
+    ${sectionHead("Goals &amp; assists")}
+    <p class="empty serif" style="margin-top:4px">Optional. Tap + by a player when they score and the score goes up with it.</p>
+    <div id="ftdRows"></div>
+    <p class="note" id="ftdSum"></p>
+    <details class="ftd-who" id="ftdWho"><summary id="ftdCount">Who's playing</summary><div class="ftd-grid" id="ftdSquad"></div></details>
+    <div class="ftd-picks" id="ftdAwards">
+      <div><label class="caps" for="ftdMotm">Man of the Match</label><div class="select-wrap"><select id="ftdMotm"></select></div></div>
+      <div><label class="caps" for="ftdSupp">Supporters' Player</label><div class="select-wrap"><select id="ftdSupp"></select></div></div>
+    </div>
+    <div class="sc-send">
+      <label class="remember" style="margin-top:0;display:flex"><input type="checkbox" id="scAlert" ${done ? "" : "checked"}> Send an alert to everyone</label>
+      <label class="remember" id="scWhoWrap" style="margin-top:6px"><input type="checkbox" id="scWho" checked> <span id="scWhoText">Name the scorer in the alert</span></label>
+      <button type="button" class="btn" id="scGo" style="width:100%;justify-content:center;margin-top:10px">SEND</button>
+    </div>
     <div id="scOut" aria-live="polite"></div>
     ${sectionHead("Showing now")}
-    <div id="scNow"><p class="empty">Checking…</p></div>
-    <div id="ftd"></div>`;
+    <div id="scNow"><p class="empty">Checking…</p></div>`;
+
+  const newOnes = (now, was) => Object.keys(now).filter(n => (now[n] || 0) > (was[n] || 0));
   const paint = () => {
+    goals = Object.fromEntries(Object.entries(goals).filter(([n, v]) => played.includes(n) && v > 0));
+    assists = Object.fromEntries(Object.entries(assists).filter(([n, v]) => played.includes(n) && v > 0));
+    if (!played.includes(motm)) motm = ""; if (!played.includes(supp)) supp = "";
     $("#scUs").textContent = us; $("#scThem").textContent = them;
     el.querySelectorAll("[data-stage]").forEach(b => b.classList.toggle("on", b.dataset.stage === stage));
+    const all = [...new Set([...Object.keys(site.appearances || {}), ...Object.keys(site.allTimeApps || {}), ...Object.keys(tags)])].sort(bySurname);
+    $("#ftdSquad").innerHTML = all.map(n => `<button type="button" class="pick${played.includes(n) ? " on" : ""}" data-name="${esc(n)}">${nameHtml(n)}</button>`).join("");
+    $("#ftdCount").textContent = played.length ? `Who's playing: ${played.length} – tap to change` : "Who's playing – tap to pick the team";
+    if (!played.length) $("#ftdWho").open = true;
+    const list = [...played].sort(bySurname);
+    const step = (kind, n, v) => `<span class="sc-step"><button type="button" data-ftd="${kind},${esc(n)},-1" aria-label="One fewer ${kind === "g" ? "goal" : "assist"} for ${esc(n)}">−</button><b class="${v ? "" : "z"}">${v || 0}</b><button type="button" data-ftd="${kind},${esc(n)},1" aria-label="One more ${kind === "g" ? "goal" : "assist"} for ${esc(n)}">+</button></span>`;
+    $("#ftdRows").innerHTML = (list.length ? `<div class="ftd-row head"><span>PLAYER</span><span>GOALS</span><span>ASSISTS</span></div>` : "") + list.map(n => `<div class="ftd-row"><span>${nameHtml(n)}</span>${step("g", n, goals[n])}${step("a", n, assists[n])}</div>`).join("");
+    const gs = sum(goals);
+    $("#ftdSum").textContent = !list.length ? "" : `Goals ${gs} of ${us} · Assists ${sum(assists)}` + (gs < us ? ` · ${us - gs} goal${us - gs > 1 ? "s" : ""} not given to anyone yet` : "");
+    const opts = sel => `<option value="">Not chosen yet</option>` + list.map(n => `<option ${n === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
+    $("#ftdMotm").innerHTML = opts(motm); $("#ftdSupp").innerHTML = opts(supp);
+    $("#ftdAwards").style.display = stage === "ft" ? "" : "none";
+    // the "name the scorer" choice: for a new goal during the game, or the goals so far at half time / full time
+    const fresh = newOnes(goals, last.goals).length, any = gs > 0, alertOn = $("#scAlert").checked;
+    $("#scWhoWrap").style.display = alertOn && (stage === "live" ? fresh : any) ? "flex" : "none";
+    $("#scWhoText").textContent = stage === "live" ? "Name the scorer in the alert" : "List the scorers in the alert";
+    $("#scGo").textContent = alertOn ? "SEND" : "SAVE";
   };
+  const change = () => { touched = true; paint(); };
   el.querySelectorAll("[data-sc]").forEach(b => b.addEventListener("click", () => {
-    const [side, d] = b.dataset.sc.split(","); if (side === "us") us = Math.max(0, us + +d); else them = Math.max(0, them + +d); touched = true; paint();
+    const [side, d] = b.dataset.sc.split(",");
+    if (side === "us") { if (+d < 0 && us - 1 < sum(goals)) { $("#ftdSum").textContent = "Take the goal off the player first."; return; } us = Math.max(0, us + +d); }
+    else them = Math.max(0, them + +d);
+    change();
   }));
-  el.querySelectorAll("[data-stage]").forEach(b => b.addEventListener("click", () => { stage = b.dataset.stage; touched = true; paint(); }));
+  el.querySelectorAll("[data-stage]").forEach(b => b.addEventListener("click", () => { stage = b.dataset.stage; change(); }));
+  el.addEventListener("click", e => {
+    const b = e.target.closest("[data-ftd]");
+    if (b && el.contains(b)) {
+      const [k, n, d] = b.dataset.ftd.split(","), o = k === "g" ? goals : assists;
+      if (+d > 0 && k === "a" && sum(assists) >= us) return;   // no more assists than goals
+      o[n] = Math.max(0, (o[n] || 0) + +d);
+      if (k === "g" && sum(goals) > us) us = sum(goals);       // a goal for a player is a goal on the scoreboard too
+      return change();
+    }
+    const p = e.target.closest("#ftdSquad .pick");
+    if (p) { const n = p.dataset.name; played = played.includes(n) ? played.filter(x => x !== n) : [...played, n]; if (!tags[n]) tags[n] = n; change(); }
+  });
+  $("#ftdMotm").addEventListener("change", e => { motm = e.target.value; touched = true; });
+  $("#ftdSupp").addEventListener("change", e => { supp = e.target.value; touched = true; });
+  $("#scAlert").addEventListener("change", paint);
+
   const showNow = async () => {
     // give up after 8 seconds (a weak signal at the ground, or the phone pausing the app), rather than "Checking…" for ever
-    let s = null;
+    let s = null, saved = null;
     try {
-      const ac = new AbortController(), t = setTimeout(() => ac.abort(), 8000);
-      s = await (await fetch(SCORE_URL, { cache: "no-store", signal: ac.signal })).json(); clearTimeout(t);
+      const ac = new AbortController(), t = setTimeout(() => ac.abort(), 8000), post = { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, signal: ac.signal };
+      const [a, b] = await Promise.all([fetch(SCORE_URL, { ...post, body: JSON.stringify({ pw: UNLOCK_PW, read: true }) }), fetch(RESULTS_URL, { ...post, body: JSON.stringify({ pw: UNLOCK_PW }) })]);
+      clearTimeout(t);
+      s = await a.json(); saved = b.ok ? ((await b.json()).results || []).find(r => r.date === g.date) || null : null;
     } catch (e) {}
     if (!el.isConnected || !el.contains($("#scNow"))) return;
     if (s && s.stage && s.date !== g.date) s = {};   // a score left over from an earlier game isn't this game's
-    // carry on from the last score sent for this game, so a new goal is just one tap
-    if (s && s.stage && s.date === g.date && !touched) { us = s.us; them = s.them; stage = s.stage === "ft" ? "ft" : "live"; paint(); }
+    // carry on from what was last saved for this game (on any phone), unless something's being changed right now
+    if (!touched) {
+      const fromScore = s && s.stage && s.squad, fromSaved = saved && (!fromScore || saved.at > s.at);
+      if (fromSaved) { const sc = /^(\d+)-(\d+)$/.exec(saved.score || "") || []; take(saved, [+sc[1] || 0, +sc[2] || 0]); stage = "ft"; }
+      else if (s && s.stage) { if (s.squad) take(s, [s.us, s.them]); else { us = s.us; them = s.them; } stage = s.stage; }
+      if (stage === "ft" && (fromSaved || (s && s.stage === "ft"))) $("#scAlert").checked = false;   // full time's already gone out: corrections don't need another alert
+      paint();
+    }
     $("#scNow").innerHTML = s && s.stage
-      ? `<div class="fine-row"><span class="name">${esc(s.stage === "ft" ? "Full time" : s.stage === "ht" ? "Half time" : "Live")}: ${esc(CLUB)} ${s.us}–${s.them} ${esc(s.opponent)}<small>sent ${esc(new Date(s.at).toLocaleString("en-GB", { weekday: "short", hour: "numeric", minute: "2-digit", hour12: true }).replace(/\s(am|pm)$/i, "$1"))}</small></span><span></span><button type="button" class="linkbtn" id="scClear">Clear</button></div>`
+      ? `<div class="fine-row"><span class="name">${esc(s.stage === "ft" ? "Full time" : s.stage === "ht" ? "Half time" : "Live")}: ${esc(CLUB)} ${s.us}–${s.them} ${esc(s.opponent)}<small>sent ${esc(new Date(s.at).toLocaleString("en-GB", { weekday: "short", hour: "numeric", minute: "2-digit", hour12: true }).replace(/\s?([ap]m)/i, "$1"))}</small></span><button type="button" class="linkbtn" id="scClear">Clear</button></div>`
       : s ? `<p class="empty">Nothing showing yet.</p>`
       : `<p class="empty">Couldn't check – no signal? <button type="button" class="linkbtn" id="scRetry">Try again</button></p>`;
     const rt = $("#scRetry"); if (rt) rt.addEventListener("click", () => { $("#scNow").innerHTML = `<p class="empty">Checking…</p>`; showNow(); });
-    if (s && s.stage === "ft" && s.date === g.date) renderFtDetails(g, site, s);
-    else if ((site.results || []).some(r => r.date === g.date)) renderFtDetails(g, site, null);
-    else $("#ftd").innerHTML = "";
     const c = $("#scClear"); if (c) c.addEventListener("click", async () => {
       try { await fetch(SCORE_URL, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pw: UNLOCK_PW }) }); } catch (e) {}
       showNow();
     });
   };
   $("#scGo").addEventListener("click", async () => {
-    const go = $("#scGo"), out = $("#scOut"); go.disabled = true; go.textContent = "SENDING…"; out.innerHTML = "";
+    const go = $("#scGo"), out = $("#scOut"), alert = $("#scAlert").checked;
+    go.disabled = true; go.textContent = alert ? "SENDING…" : "SAVING…"; out.innerHTML = "";
     try {
       const r = await fetch(SCORE_URL, { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pw: UNLOCK_PW, ...g, us, them, stage, alert: $("#scAlert").checked }) });
+        body: JSON.stringify({ pw: UNLOCK_PW, ...g, us, them, stage, alert,
+          scorers: $("#scWhoWrap").style.display !== "none" && $("#scWho").checked,
+          news: { goals: newOnes(goals, last.goals), assists: newOnes(assists, last.assists) },
+          squad: [...played].sort(bySurname).map(n => tags[n] || n), goals, assists, motm, supporters: supp }) });
       const j = await r.json().catch(() => ({}));
+      if (r.ok) { touched = false; last = { goals: { ...goals }, assists: { ...assists } }; }
       out.innerHTML = r.status === 403 ? `<p class="note">That only works with the admin or manager password.</p>`
-        : !r.ok ? `<p class="note">Couldn't send: ${esc(j.error || "try again in a minute")}.</p>`
-        : `<p class="note">✓ Showing in the app now${j.alert === "sent" ? ", and the alert's gone out" : j.alert === "not sent" ? " (no alert sent)" : ` (alert: ${esc(j.alert)})`}.</p>`;
-    } catch (e) { out.innerHTML = `<p class="note">No signal – couldn't send. Try again when you're back online.</p>`; }
-    go.disabled = false; go.textContent = "SEND"; showNow();
+        : !r.ok ? `<p class="note">Couldn't save: ${esc(j.error || "try again in a minute")}.</p>`
+        : `<p class="note">✓ Saved${j.alert === "sent" ? " and the alert's gone out" : j.alert === "not sent" ? " (no alert sent)" : ` (alert: ${esc(j.alert)})`}.${stage === "ft" ? " The match report will be written by the next scheduled check." : ""}</p>`;
+    } catch (e) { out.innerHTML = `<p class="note">No signal – couldn't save. Try again when you're back online.</p>`; }
+    go.disabled = false; paint(); showNow();
   });
   el._recheck = showNow;   // checked again each time this screen is opened, and when the app comes back on screen
   paint(); showNow();
@@ -1469,80 +1553,6 @@ document.addEventListener("visibilitychange", () => {
   const on = document.querySelector("[role=tabpanel].active");
   if (document.visibilityState === "visible" && on && on._recheck) on._recheck();
 });
-/* ---------- Full-time details: after full time, pick who played, scored and assisted (saved through the go-between) ---------- */
-async function renderFtDetails(g, site, s) {
-  const box = $("#ftd");
-  if (box.dataset.game === g.date) return;   // already showing for this game: keep what's been ticked
-  box.dataset.game = g.date;
-  let saved = null;
-  try {
-    const r = await fetch(RESULTS_URL, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pw: UNLOCK_PW }) });
-    if (r.ok) saved = ((await r.json()).results || []).find(p => p.date === g.date) || null;
-  } catch (e) {}
-  const done = (site.results || []).find(r => r.date === g.date);
-  const rep = saved || (done && done.report) || {};
-  const sc = /^(\d+)-(\d+)$/.exec((saved && saved.score) || (s ? `${s.us}-${s.them}` : (done && done.score) || "")) || [];
-  const us = +sc[1] || 0, them = +sc[2] || 0;
-  // everyone on the books, plus anyone in the named squad; keep the (C) / (GK) tags from the squad
-  const tags = {};
-  [...(rep.squad && rep.squad.length ? rep.squad : site.squad || [])].forEach(n => { tags[cleanName(n)] = n; });
-  const names = [...new Set([...Object.keys(site.appearances || {}), ...Object.keys(site.allTimeApps || {}), ...Object.keys(tags)])].sort(bySurname);
-  let played = Object.keys(tags), goals = { ...(rep.goals || {}) }, assists = { ...(rep.assists || {}) }, motm = rep.motm || "", supp = rep.supporters || "";
-  box.innerHTML = `
-    ${sectionHead("Full-time details")}
-    <p class="empty serif" style="margin-top:4px">Ludham ${us}–${them} ${esc(g.opponent)}. Tap who played, then add goals and assists.</p>
-    <div class="ftd-grid" id="ftdSquad">${names.map(n => `<button type="button" class="pick" data-name="${esc(n)}">${nameHtml(n)}</button>`).join("")}</div>
-    <p class="note" id="ftdCount"></p>
-    <div id="ftdRows"></div>
-    <p class="note" id="ftdSum"></p>
-    <div class="ftd-picks">
-      <div><label class="caps" for="ftdMotm">Man of the Match</label><div class="select-wrap"><select id="ftdMotm"></select></div></div>
-      <div><label class="caps" for="ftdSupp">Supporters' Player</label><div class="select-wrap"><select id="ftdSupp"></select></div></div>
-    </div>
-    <button type="button" class="btn" id="ftdGo" style="width:100%;justify-content:center;margin-top:14px">SAVE FULL-TIME DETAILS</button>
-    <div id="ftdOut" aria-live="polite">${saved ? `<p class="note">Saved ${esc(new Date(saved.at).toLocaleString("en-GB", { weekday: "short", hour: "numeric", minute: "2-digit", hour12: true }))}. Change anything and save again.</p>` : ""}</div>`;
-  const step = (kind, n, v) => `<span class="sc-step"><button type="button" data-ftd="${kind},${esc(n)},-1" aria-label="One fewer ${kind === "g" ? "goal" : "assist"} for ${esc(n)}">−</button><b class="${v ? "" : "z"}">${v || 0}</b><button type="button" data-ftd="${kind},${esc(n)},1" aria-label="One more ${kind === "g" ? "goal" : "assist"} for ${esc(n)}">+</button></span>`;
-  const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
-  const paint = () => {
-    goals = Object.fromEntries(Object.entries(goals).filter(([n, v]) => played.includes(n) && v > 0));
-    assists = Object.fromEntries(Object.entries(assists).filter(([n, v]) => played.includes(n) && v > 0));
-    if (!played.includes(motm)) motm = ""; if (!played.includes(supp)) supp = "";
-    box.querySelectorAll("#ftdSquad .pick").forEach(b => b.classList.toggle("on", played.includes(b.dataset.name)));
-    $("#ftdCount").textContent = `${played.length} played`;
-    const list = [...played].sort(bySurname);
-    $("#ftdRows").innerHTML = (list.length ? `<div class="ftd-row head"><span>PLAYER</span><span>GOALS</span><span>ASSISTS</span></div>` : "") + list.map(n => `<div class="ftd-row"><span>${nameHtml(n)}</span>${step("g", n, goals[n])}${step("a", n, assists[n])}</div>`).join("");
-    const gs = sum(goals), as = sum(assists);
-    $("#ftdSum").textContent = `Goals ${gs} of ${us} · Assists ${as}` + (gs < us ? ` · ${us - gs} goal${us - gs > 1 ? "s" : ""} not given to anyone (own goal or unknown)` : "");
-    const opts = sel => `<option value="">Not chosen yet</option>` + list.map(n => `<option ${n === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
-    $("#ftdMotm").innerHTML = opts(motm); $("#ftdSupp").innerHTML = opts(supp);
-    box.querySelectorAll("[data-ftd]").forEach(b => b.addEventListener("click", () => {
-      const [k, n, d] = b.dataset.ftd.split(","), o = k === "g" ? goals : assists, nv = Math.max(0, (o[n] || 0) + +d);
-      if (+d > 0 && sum(o) >= us) return;   // can't give out more than Ludham scored
-      o[n] = nv; paint();
-    }));
-  };
-  box.querySelectorAll("#ftdSquad .pick").forEach(b => b.addEventListener("click", () => {
-    const n = b.dataset.name; played = played.includes(n) ? played.filter(x => x !== n) : [...played, n]; paint();
-  }));
-  $("#ftdMotm").addEventListener("change", e => { motm = e.target.value; });
-  $("#ftdSupp").addEventListener("change", e => { supp = e.target.value; });
-  $("#ftdGo").addEventListener("click", async () => {
-    const go = $("#ftdGo"), out = $("#ftdOut");
-    if (!played.length) { out.innerHTML = `<p class="note">Tap who played first.</p>`; return; }
-    go.disabled = true; go.textContent = "SAVING…"; out.innerHTML = "";
-    try {
-      const r = await fetch(HUB_URL + "result", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pw: UNLOCK_PW, date: g.date, opponent: g.opponent, homeAway: g.homeAway, us, them,
-          squad: [...played].sort(bySurname).map(n => tags[n] || n), goals, assists, motm, supporters: supp }) });
-      const j = await r.json().catch(() => ({}));
-      out.innerHTML = r.status === 403 ? `<p class="note">That only works with the admin or manager password.</p>`
-        : !r.ok ? `<p class="note">Couldn't save: ${esc(j.error || "try again in a minute")}.</p>`
-        : `<p class="note">✓ Saved. It's in the app now, and the match report will be written by the next scheduled check.</p>`;
-    } catch (e) { out.innerHTML = `<p class="note">No signal – couldn't save. Try again when you're back online.</p>`; }
-    go.disabled = false; go.textContent = "SAVE FULL-TIME DETAILS";
-  });
-  paint();
-}
 /* ---------- Chase subs: the manager picks players and sends them the subs alert (through the Cloudflare go-between) ---------- */
 const SUBS_URL = CHASE_ON && HUB_URL ? HUB_URL + "subs" : "";
 let UNLOCK_PW = "", chase = [];

@@ -1,7 +1,9 @@
 // Ludham FC go-between, on Cloudflare Workers. Keeps the OneSignal key out of the public app.
 //   POST /subs   manager picks players; each gets the fixed "match subs" alert (one a day at most)
 //   GET  /score  the latest score sent from the touchline (public: score and opponent only)
-//   POST /score  admin (or manager) sends a score update / half time / full time, with an optional alert to everyone
+//   POST /score  admin (or manager) sends a score update / half time / full time, with who played, scored and assisted
+//                so far and an optional alert to everyone (optionally naming the new scorer); at full time it also
+//                saves the result. With {read: true}: the latest score with all its details, for admin and manager
 //   DELETE /score  clear it once /ludham-update has turned it into the proper result
 //   POST /result   admin (or manager) saves a full-time result with squad, scorers, assists, MOTM and Supporters' Player
 //   POST /results  any club password: the saved results not yet written into the site (the app shows them straight away)
@@ -69,33 +71,70 @@ async function subs(body, env) {
   return reply({ results });
 }
 
+// who played, scored and assisted, plus the two awards: checked against the squad, never more goals or assists than Ludham scored
+function details(body, us) {
+  const squad = [...new Set((Array.isArray(body.squad) ? body.squad : []).map(n => String(n).trim()))].filter(n => SQUAD_RE.test(n)).slice(0, 25);
+  const plain = squad.map(n => n.replace(/\s*\([^)]*\)/g, '').trim());
+  const counts = o => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {})
+    .map(([n, v]) => [String(n).trim(), Number(v)]).filter(([n, v]) => plain.includes(n) && Number.isInteger(v) && v > 0 && v <= us));
+  const goals = counts(body.goals), assists = counts(body.assists);
+  const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
+  if (sum(goals) > us || sum(assists) > us) return null;
+  const pickOne = n => (plain.includes(String(n || '').trim()) ? String(n).trim() : '');
+  return { squad, plain, goals, assists, motm: pickOne(body.motm), supporters: pickOne(body.supporters) };
+}
+const PUBLIC = ['date', 'opponent', 'homeAway', 'us', 'them', 'stage', 'at'];
+const names = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a[0];
+
 async function score(req, env) {
   if (req.method === 'GET') {
-    const s = await env.SCORES.get('score', 'json');
-    return reply(s || {}, 200, { 'Cache-Control': 'no-store' });
+    // everyone sees the score; who played and scored stays with the club's admin and manager
+    const s = (await env.SCORES.get('score', 'json')) || {};
+    return reply(Object.fromEntries(PUBLIC.filter(k => k in s).map(k => [k, s[k]])), 200, { 'Cache-Control': 'no-store' });
   }
   let body;
   try { body = await req.json(); } catch { return reply({ error: 'bad request' }, 400); }
-  if (!['admin', 'manager'].includes(await who(body.pw, env))) return reply({ error: 'not allowed' }, 403);
+  const role = await who(body.pw, env);
+  if (!['admin', 'manager'].includes(role)) return reply({ error: 'not allowed' }, 403);
   if (req.method === 'DELETE') { await env.SCORES.delete('score'); return reply({ cleared: true }); }
+  if (body.read) return reply((await env.SCORES.get('score', 'json')) || {}, 200, { 'Cache-Control': 'no-store' });
 
   const us = Number(body.us), them = Number(body.them);
   const stage = ['live', 'ht', 'ft'].includes(body.stage) ? body.stage : '';
   const opponent = String(body.opponent || '').trim(), date = String(body.date || '');
   if (!Number.isInteger(us) || !Number.isInteger(them) || us < 0 || them < 0 || us > 30 || them > 30 || !stage
       || !OPP_RE.test(opponent) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return reply({ error: 'check the score and game' }, 400);
-  const homeAway = body.homeAway === 'A' ? 'A' : 'H';
-  const s = { date, opponent, homeAway, us, them, stage, at: new Date().toISOString() };
+  const d = details(body, us);
+  if (!d) return reply({ error: 'more goals or assists than Ludham scored' }, 400);
+  const homeAway = body.homeAway === 'A' ? 'A' : 'H', at = new Date().toISOString();
+  const { squad, goals, assists, motm, supporters } = d;
+  const s = { date, opponent, homeAway, us, them, stage, at, squad, goals, assists, motm, supporters };
   await env.SCORES.put('score', JSON.stringify(s));
+  // at full time the details are also saved as the result, for the scheduled check to write into the site
+  if (stage === 'ft') {
+    const all = (await env.SCORES.get('results', 'json')) || {};
+    all[date] = { date, opponent, homeAway, score: `${us}-${them}`, squad, goals, assists, motm, supporters, by: role, at };
+    await env.SCORES.put('results', JSON.stringify(all));
+  }
 
   let alert = 'not sent';
   if (body.alert) {
-    const head = `${stage === 'ft' ? 'FT' : stage === 'ht' ? 'HT' : 'Score update'}: Ludham ${us}–${them} ${opponent}`;
-    const text = stage === 'ft' ? 'Full time. Match report to follow – tap for the score.'
-      : stage === 'ht' ? 'Half time. Second half coming up. Up the Ludham!' : 'Live from the touchline. Up the Ludham!';
+    // the new scorer (and assist) since the last save, when the manager chose to put them in the alert
+    const news = body.scorers && body.news && typeof body.news === 'object' ? body.news : {};
+    const pick = a => [...new Set((Array.isArray(a) ? a : []).map(n => String(n).trim()))].filter(n => d.plain.includes(n)).slice(0, 5);
+    const newGoals = pick(news.goals), newAssists = pick(news.assists);
+    const tally = Object.entries(goals).map(([n, v]) => v > 1 ? `${n} ${v}` : n);
+    const goalLine = body.scorers && tally.length ? ` Goals: ${tally.join(', ')}.` : '';
+    let head = `${stage === 'ft' ? 'FT' : stage === 'ht' ? 'HT' : 'Score update'}: Ludham ${us}–${them} ${opponent}`;
+    let text = stage === 'ft' ? `Full time.${goalLine} Match report to follow – tap for the score.`
+      : stage === 'ht' ? `Half time.${goalLine} Second half coming up. Up the Ludham!` : 'Live from the touchline. Up the Ludham!';
+    if (stage === 'live' && newGoals.length) {
+      head = `GOAL! Ludham ${us}–${them} ${opponent}`;
+      text = `${names(newGoals)} ${newGoals.length > 1 ? 'score' : 'scores'}${newAssists.length ? `, assisted by ${names(newAssists)}` : ''}. Up the Ludham!`;
+    }
     const j = await push(env, {
       included_segments: ['Total Subscriptions'], headings: { en: head }, contents: { en: text }, url: SITE + '#next',
-      name: `score-${date}-${stage}`, idempotency_key: asUuid(await sha256(`ludham/score/${date}/${stage}/${us}-${them}`)),
+      name: `score-${date}-${stage}`, idempotency_key: asUuid(await sha256(`ludham/score/${date}/${stage}/${us}-${them}/${head}/${text}`)),
     });
     alert = j.id ? 'sent' : /not subscribed/i.test(JSON.stringify(j.errors || '')) ? 'nobody subscribed' : 'error';
   }
@@ -124,20 +163,15 @@ async function result(req, env) {
   const opponent = String(body.opponent || '').trim(), date = String(body.date || '');
   if (!Number.isInteger(us) || !Number.isInteger(them) || us < 0 || them < 0 || us > 30 || them > 30
       || !OPP_RE.test(opponent) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return reply({ error: 'check the score and game' }, 400);
-  const squad = [...new Set((Array.isArray(body.squad) ? body.squad : []).map(n => String(n).trim()))].filter(n => SQUAD_RE.test(n)).slice(0, 25);
-  const plain = squad.map(n => n.replace(/\s*\([^)]*\)/g, '').trim());
-  const counts = (o, max) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {})
-    .map(([n, v]) => [String(n).trim(), Number(v)]).filter(([n, v]) => plain.includes(n) && Number.isInteger(v) && v > 0 && v <= max));
-  const goals = counts(body.goals, us), assists = counts(body.assists, us);
-  const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
-  if (sum(goals) > us || sum(assists) > us) return reply({ error: 'more goals or assists than Ludham scored' }, 400);
-  const pickOne = n => (plain.includes(String(n || '').trim()) ? String(n).trim() : '');
+  const d = details(body, us);
+  if (!d) return reply({ error: 'more goals or assists than Ludham scored' }, 400);
+  const { squad, goals, assists, motm, supporters } = d;
   const r = { date, opponent, homeAway: body.homeAway === 'A' ? 'A' : 'H', score: `${us}-${them}`, squad, goals, assists,
-    motm: pickOne(body.motm), supporters: pickOne(body.supporters), by: role, at: new Date().toISOString() };
+    motm, supporters, by: role, at: new Date().toISOString() };
   all[date] = r;
   await env.SCORES.put('results', JSON.stringify(all));
   // the touchline score follows the saved result, at full time
-  await env.SCORES.put('score', JSON.stringify({ date, opponent, homeAway: r.homeAway, us, them, stage: 'ft', at: r.at }));
+  await env.SCORES.put('score', JSON.stringify({ date, opponent, homeAway: r.homeAway, us, them, stage: 'ft', at: r.at, squad, goals, assists, motm, supporters }));
   return reply({ saved: r });
 }
 
