@@ -1596,7 +1596,7 @@ async function renderFtDetails(g, site, s) {
   let saved = null;
   try {
     const r = await fetch(RESULTS_URL, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pw: UNLOCK_PW }) });
-    if (r.ok) saved = ((await r.json()).results || []).find(p => p.date === g.date) || null;
+    if (r.ok) { const j = await r.json(); saved = (j.results || []).find(p => p.date === g.date) || null; if (j.live && j.live.date) LIVE_SCORERS = j.live; }
   } catch (e) {}
   const done = (site.results || []).find(r => r.date === g.date);
   const rep = saved || (done && done.report) || {};
@@ -1607,9 +1607,20 @@ async function renderFtDetails(g, site, s) {
   [...(rep.squad && rep.squad.length ? rep.squad : site.squad || [])].forEach(n => { tags[cleanName(n)] = n; });
   const names = [...new Set([...Object.keys(site.appearances || {}), ...Object.keys(site.allTimeApps || {}), ...Object.keys(tags)])].sort(bySurname);
   let played = Object.keys(tags), goals = { ...(rep.goals || {}) }, assists = { ...(rep.assists || {}) }, motm = rep.motm || "", supp = rep.supporters || "";
+  // nothing saved for this game yet: start from the scorers picked during the game (Ollie can still change them)
+  let fromLive = false;
+  if (!saved && !done && LIVE_SCORERS && LIVE_SCORERS.date === g.date && Array.isArray(LIVE_SCORERS.goals)) {
+    LIVE_SCORERS.goals.filter(x => x && x.name && x.n <= us).forEach(x => {
+      const n = cleanName(x.name);
+      goals[n] = (goals[n] || 0) + 1; fromLive = true;
+      if (!played.includes(n)) played.push(n);
+      if (!names.includes(n)) names.push(n);
+    });
+    names.sort(bySurname);
+  }
   box.innerHTML = `
     ${sectionHead("Full-time details")}
-    <p class="empty serif" style="margin-top:4px">Ludham ${us}–${them} ${esc(g.opponent)}. Tap who played, then add goals and assists.</p>
+    <p class="empty serif" style="margin-top:4px">Ludham ${us}–${them} ${esc(g.opponent)}. Tap who played, then add goals and assists.${fromLive ? " The goals picked during the game are already filled in – change them if anything's wrong." : ""}</p>
     <div class="ftd-grid" id="ftdSquad">${names.map(n => `<button type="button" class="pick" data-name="${esc(n)}">${nameHtml(n)}</button>`).join("")}</div>
     <p class="note" id="ftdCount"></p>
     <div id="ftdRows"></div>
