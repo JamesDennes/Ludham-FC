@@ -2,10 +2,11 @@
 //   POST /subs   manager picks players; each gets the fixed "match subs" alert (one a day at most)
 //   GET  /score  the latest score sent from the touchline (public: score and opponent only)
 //   POST /score  admin (or manager) sends a score update / half time / full time, with an optional alert to everyone
-//                (a score update can name Ludham's goal scorer in the alert)
+//                (a score update can name Ludham's goal scorer: in the alert, and under the live score for club logins)
 //   DELETE /score  clear it once /ludham-update has turned it into the proper result
 //   POST /result   admin (or manager) saves a full-time result with squad, scorers, assists, MOTM and Supporters' Player
-//   POST /results  any club password: the saved results not yet written into the site (the app shows them straight away)
+//   POST /results  any club password: the saved results not yet written into the site (the app shows them straight away),
+//                  plus the in-game scorers for the live score
 //   DELETE /result admin only: remove a saved result once the scheduled check has written it into the site
 //   POST /test   admin only: a test alert to James's own phone, to check the set-up
 // Settings in Cloudflare (never in this file):
@@ -82,7 +83,7 @@ async function score(req, env) {
   try { body = await req.json(); } catch { return reply({ error: 'bad request' }, 400); }
   body = withKey(req, body);
   if (!['admin', 'manager'].includes(await who(body.pw, env))) return reply({ error: 'not allowed' }, 403);
-  if (req.method === 'DELETE') { await env.SCORES.delete('score'); return reply({ cleared: true }); }
+  if (req.method === 'DELETE') { await env.SCORES.delete('score'); await env.SCORES.delete('scorers'); return reply({ cleared: true }); }
 
   const us = Number(body.us), them = Number(body.them);
   const stage = ['live', 'ht', 'ft'].includes(body.stage) ? body.stage : '';
@@ -90,12 +91,21 @@ async function score(req, env) {
   if (!Number.isInteger(us) || !Number.isInteger(them) || us < 0 || them < 0 || us > 30 || them > 30 || !stage
       || !OPP_RE.test(opponent) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return reply({ error: 'check the score and game' }, 400);
   const homeAway = body.homeAway === 'A' ? 'A' : 'H';
+  const prev = await env.SCORES.get('score', 'json');
   const s = { date, opponent, homeAway, us, them, stage, at: new Date().toISOString() };
   await env.SCORES.put('score', JSON.stringify(s));
 
-  // who scored Ludham's latest goal: optional, only named in a score-update alert during the game (never at half or full time), and not stored
+  // who scored Ludham's latest goal: optional, picked with a score update during the game (never at half or full time).
+  // Kept as goal number + name (shown under the live score to club logins only, never on the public GET /score);
+  // a goal taken off the score takes its scorer with it. Not used for the season stats (they come from the full-time details).
   const scorer = String(body.scorer || '').replace(/\s*\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
-  const named = stage === 'live' && us > 0 && NAME_RE.test(scorer) ? scorer : '';
+  const prevUs = prev && prev.date === date && Number.isInteger(prev.us) ? prev.us : 0;
+  const named = stage === 'live' && us > prevUs && NAME_RE.test(scorer) ? scorer : '';
+  const kept = await env.SCORES.get('scorers', 'json');
+  let goals = (kept && kept.date === date && Array.isArray(kept.goals) ? kept.goals : []).filter(g => g && g.n <= us);
+  if (named) goals = [...goals.filter(g => g.n !== us), { n: us, name: named }];
+  goals.sort((a, b) => a.n - b.n);
+  await env.SCORES.put('scorers', JSON.stringify({ date, goals }));
   let alert = 'not sent';
   if (body.alert) {
     const head = named ? `GOAL! Ludham ${us}–${them} ${opponent}`
@@ -109,7 +119,7 @@ async function score(req, env) {
     });
     alert = j.id ? 'sent' : /not subscribed/i.test(JSON.stringify(j.errors || '')) ? 'nobody subscribed' : 'error';
   }
-  return reply({ saved: s, alert });
+  return reply({ saved: s, alert, scorers: { date, goals } });
 }
 
 // full-time details, kept until the scheduled check has written them into the site's encrypted data
@@ -122,7 +132,8 @@ async function result(req, env) {
   const path = new URL(req.url).pathname.replace(/\/+$/, '');
   if (path === '/results') {
     if (!role) return reply({ error: 'not allowed' }, 403);
-    return reply({ results: Object.values(all) }, 200, { 'Cache-Control': 'no-store' });
+    const live = (await env.SCORES.get('scorers', 'json')) || null;   // in-game scorers for the live score
+    return reply({ results: Object.values(all), live }, 200, { 'Cache-Control': 'no-store' });
   }
   if (req.method === 'DELETE') {
     if (role !== 'admin') return reply({ error: 'not allowed' }, 403);
