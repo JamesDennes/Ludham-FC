@@ -91,21 +91,30 @@ async function score(req, env) {
   if (!Number.isInteger(us) || !Number.isInteger(them) || us < 0 || them < 0 || us > 30 || them > 30 || !stage
       || !OPP_RE.test(opponent) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return reply({ error: 'check the score and game' }, 400);
   const homeAway = body.homeAway === 'A' ? 'A' : 'H';
-  const prev = await env.SCORES.get('score', 'json');
   const s = { date, opponent, homeAway, us, them, stage, at: new Date().toISOString() };
   await env.SCORES.put('score', JSON.stringify(s));
 
-  // who scored Ludham's latest goal: optional, picked with a score update during the game (never at half or full time).
-  // Kept as goal number + name (shown under the live score to club logins only, never on the public GET /score);
-  // a goal taken off the score takes its scorer with it. Not used for the season stats (they come from the full-time details).
-  const scorer = String(body.scorer || '').replace(/\s*\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
-  const prevUs = prev && prev.date === date && Number.isInteger(prev.us) ? prev.us : 0;
-  const named = stage === 'live' && us > prevUs && NAME_RE.test(scorer) ? scorer : '';
+  // The goals in order, for the live timeline under the score: { t: 'us' | 'them' | 'ht', name? }.
+  // Every update tops the list up to the score (opposition goals first if both changed), a goal taken off the score
+  // removes that side's latest goal, and half time is marked once. Ludham's latest goal can carry the scorer picked
+  // with a score update (never at half or full time). Shown to club logins only (POST /results), never on GET /score;
+  // the season stats still come from the full-time details.
   const kept = await env.SCORES.get('scorers', 'json');
-  let goals = (kept && kept.date === date && Array.isArray(kept.goals) ? kept.goals : []).filter(g => g && g.n <= us);
-  if (named) goals = [...goals.filter(g => g.n !== us), { n: us, name: named }];
-  goals.sort((a, b) => a.n - b.n);
-  await env.SCORES.put('scorers', JSON.stringify({ date, goals }));
+  let ev = (kept && kept.date === date && Array.isArray(kept.events) ? kept.events : [])
+    .filter(e => e && ['us', 'them', 'ht'].includes(e.t)).map(e => (e.t === 'us' && e.name ? { t: 'us', name: e.name } : { t: e.t }));
+  const count = side => ev.filter(e => e.t === side).length;
+  const trim = (side, max) => { for (let i = ev.length - 1, c = count(side); i >= 0 && c > max; i--) if (ev[i].t === side) { ev.splice(i, 1); c--; } };
+  trim('us', us); trim('them', them);
+  const usBefore = count('us');
+  while (count('them') < them) ev.push({ t: 'them' });
+  while (count('us') < us) ev.push({ t: 'us' });
+  const scorer = String(body.scorer || '').replace(/\s*\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+  const named = stage === 'live' && us > usBefore && NAME_RE.test(scorer) ? scorer : '';
+  if (named) ev[ev.map(e => e.t).lastIndexOf('us')].name = named;
+  if (stage === 'ht' && !ev.some(e => e.t === 'ht')) ev.push({ t: 'ht' });
+  ev = ev.slice(-80);
+  await env.SCORES.put('scorers', JSON.stringify({ date, events: ev }));
+
   let alert = 'not sent';
   if (body.alert) {
     const head = named ? `GOAL! Ludham ${us}–${them} ${opponent}`
@@ -119,7 +128,7 @@ async function score(req, env) {
     });
     alert = j.id ? 'sent' : /not subscribed/i.test(JSON.stringify(j.errors || '')) ? 'nobody subscribed' : 'error';
   }
-  return reply({ saved: s, alert, scorers: { date, goals } });
+  return reply({ saved: s, alert, scorers: { date, events: ev } });
 }
 
 // full-time details, kept until the scheduled check has written them into the site's encrypted data
@@ -132,7 +141,7 @@ async function result(req, env) {
   const path = new URL(req.url).pathname.replace(/\/+$/, '');
   if (path === '/results') {
     if (!role) return reply({ error: 'not allowed' }, 403);
-    const live = (await env.SCORES.get('scorers', 'json')) || null;   // in-game scorers for the live score
+    const live = (await env.SCORES.get('scorers', 'json')) || null;   // the goals so far, for the live timeline
     return reply({ results: Object.values(all), live }, 200, { 'Cache-Control': 'no-store' });
   }
   if (req.method === 'DELETE') {
