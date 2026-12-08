@@ -2,6 +2,7 @@
 //   POST /subs   manager picks players; each gets the fixed "match subs" alert (one a day at most)
 //   GET  /score  the latest score sent from the touchline (public: score and opponent only)
 //   POST /score  admin (or manager) sends a score update / half time / full time, with an optional alert to everyone
+//                (a score update can name Ludham's goal scorer in the alert)
 //   DELETE /score  clear it once /ludham-update has turned it into the proper result
 //   POST /result   admin (or manager) saves a full-time result with squad, scorers, assists, MOTM and Supporters' Player
 //   POST /results  any club password: the saved results not yet written into the site (the app shows them straight away)
@@ -92,11 +93,16 @@ async function score(req, env) {
   const s = { date, opponent, homeAway, us, them, stage, at: new Date().toISOString() };
   await env.SCORES.put('score', JSON.stringify(s));
 
+  // who scored Ludham's latest goal: optional, only named in a score-update alert during the game (never at half or full time), and not stored
+  const scorer = String(body.scorer || '').replace(/\s*\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+  const named = stage === 'live' && us > 0 && NAME_RE.test(scorer) ? scorer : '';
   let alert = 'not sent';
   if (body.alert) {
-    const head = `${stage === 'ft' ? 'FT' : stage === 'ht' ? 'HT' : 'Score update'}: Ludham ${us}–${them} ${opponent}`;
+    const head = named ? `GOAL! Ludham ${us}–${them} ${opponent}`
+      : `${stage === 'ft' ? 'FT' : stage === 'ht' ? 'HT' : 'Score update'}: Ludham ${us}–${them} ${opponent}`;
     const text = stage === 'ft' ? 'Full time. Match report to follow – tap for the score.'
-      : stage === 'ht' ? 'Half time. Second half coming up. Up the Ludham!' : 'Live from the touchline. Up the Ludham!';
+      : stage === 'ht' ? 'Half time. Second half coming up. Up the Ludham!'
+      : named ? `Ludham goal scorer: ${named}! Up the Ludham!` : 'Live from the touchline. Up the Ludham!';
     const j = await push(env, {
       included_segments: ['Total Subscriptions'], headings: { en: head }, contents: { en: text }, url: SITE + '#next',
       name: `score-${date}-${stage}`, idempotency_key: asUuid(await sha256(`ludham/score/${date}/${stage}/${us}-${them}`)),

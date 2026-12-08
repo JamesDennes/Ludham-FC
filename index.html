@@ -1497,11 +1497,17 @@ function renderScore(el = $("#score")) {
   if (recent && m.date !== today) Object.assign(g, { date: recent.date, opponent: recent.opponent, homeAway: recent.homeAway });
   if (!g.date || !g.opponent) { el.innerHTML = `<h2 class="panel-title display">Score</h2><p class="empty">No game to send a score for.</p>`; return; }
   let us = 0, them = 0, stage = "live", touched = false;
+  // in-game goal scorer for the alert: offered when Ludham's score is higher than the last one sent; never saved
+  let scorer = "", sentUs = null;
+  const pool = (site.squad || []).length ? site.squad.map(cleanName)
+    : [...new Set([...Object.keys(site.appearances || {}), ...Object.keys(site.allTimeApps || {})])];
+  const whoNames = [...new Set(pool)].filter(Boolean).sort(bySurname);
   el.innerHTML = `<h2 class="panel-title display">${el.id === "live" ? "Live" : "Score"}</h2>
     <p class="panel-sub serif">${esc(isAway(g.homeAway) ? `${g.opponent} v ${CLUB}` : `${CLUB} v ${g.opponent}`)} · ${esc(fmt(g.date, { weekday: "short", day: "numeric", month: "short" }))}</p>
     <div class="sc-row"><span class="nm">${esc(CLUB)}</span><span class="sc-step"><button type="button" data-sc="us,-1" aria-label="One fewer for ${esc(CLUB)}">−</button><b id="scUs">0</b><button type="button" data-sc="us,1" aria-label="One more for ${esc(CLUB)}">+</button></span></div>
     <div class="sc-row"><span class="nm">${esc(g.opponent)}</span><span class="sc-step"><button type="button" data-sc="them,-1" aria-label="One fewer for ${esc(g.opponent)}">−</button><b id="scThem">0</b><button type="button" data-sc="them,1" aria-label="One more for ${esc(g.opponent)}">+</button></span></div>
     <div class="sc-stage">${[["live", "SCORE UPDATE"], ["ht", "HALF TIME"], ["ft", "FULL TIME"]].map(([k, l]) => `<button type="button" class="pick" data-stage="${k}">${l}</button>`).join("")}</div>
+    <div id="scWho"></div>
     <label class="remember" style="margin-top:14px;display:flex"><input type="checkbox" id="scAlert" checked> Send an alert to everyone</label>
     <button type="button" class="btn" id="scGo" style="width:100%;justify-content:center;margin-top:12px">SEND</button>
     <div id="scOut" aria-live="polite"></div>
@@ -1511,7 +1517,16 @@ function renderScore(el = $("#score")) {
   const paint = () => {
     $("#scUs").textContent = us; $("#scThem").textContent = them;
     el.querySelectorAll("[data-stage]").forEach(b => b.classList.toggle("on", b.dataset.stage === stage));
+    const gap = us - (sentUs ?? 0), who = $("#scWho");
+    if (stage !== "live" || gap < 1 || !whoNames.length) { scorer = ""; who.innerHTML = ""; return; }
+    if (!whoNames.includes(scorer)) scorer = "";
+    who.innerHTML = `<p class="caps" style="margin:14px 0 0">Who scored${gap > 1 ? " Ludham's latest goal" : ""}? <span style="text-transform:none;letter-spacing:0;opacity:.7">Optional – their name goes in the alert</span></p>
+      <div class="ftd-grid">${whoNames.map(n => `<button type="button" class="pick${n === scorer ? " on" : ""}" data-who="${esc(n)}" aria-pressed="${n === scorer}">${nameHtml(n)}</button>`).join("")}</div>`;
   };
+  $("#scWho").addEventListener("click", e => {
+    const b = e.target.closest("[data-who]"); if (!b) return;
+    scorer = scorer === b.dataset.who ? "" : b.dataset.who; paint();
+  });
   el.querySelectorAll("[data-sc]").forEach(b => b.addEventListener("click", () => {
     const [side, d] = b.dataset.sc.split(","); if (side === "us") us = Math.max(0, us + +d); else them = Math.max(0, them + +d); touched = true; paint();
   }));
@@ -1525,6 +1540,7 @@ function renderScore(el = $("#score")) {
     } catch (e) {}
     if (!el.isConnected || !el.contains($("#scNow"))) return;
     if (s && s.stage && s.date !== g.date) s = {};   // a score left over from an earlier game isn't this game's
+    if (s) { sentUs = s.stage ? s.us : 0; paint(); }   // what was last sent decides whether "Who scored?" shows
     // carry on from the last score sent for this game, so a new goal is just one tap
     if (s && s.stage && s.date === g.date && !touched) { us = s.us; them = s.them; stage = s.stage === "ft" ? "ft" : "live"; paint(); }
     $("#scNow").innerHTML = s && s.stage
@@ -1544,11 +1560,13 @@ function renderScore(el = $("#score")) {
     const go = $("#scGo"), out = $("#scOut"); go.disabled = true; go.textContent = "SENDING…"; out.innerHTML = "";
     try {
       const r = await fetch(SCORE_URL, { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pw: UNLOCK_PW, ...g, us, them, stage, alert: $("#scAlert").checked }) });
+        body: JSON.stringify({ pw: UNLOCK_PW, ...g, us, them, stage, alert: $("#scAlert").checked, scorer: stage === "live" ? scorer : "" }) });
       const j = await r.json().catch(() => ({}));
+      const named = stage === "live" && scorer && j.alert === "sent" ? ` naming ${esc(scorer)} as the scorer` : "";
+      if (r.ok) scorer = "";
       out.innerHTML = r.status === 403 ? `<p class="note">That only works with the admin or manager password.</p>`
         : !r.ok ? `<p class="note">Couldn't send: ${esc(j.error || "try again in a minute")}.</p>`
-        : `<p class="note">✓ Showing in the app now${j.alert === "sent" ? ", and the alert's gone out" : j.alert === "not sent" ? " (no alert sent)" : ` (alert: ${esc(j.alert)})`}.</p>`;
+        : `<p class="note">✓ Showing in the app now${j.alert === "sent" ? `, and the alert's gone out${named}` : j.alert === "not sent" ? " (no alert sent)" : ` (alert: ${esc(j.alert)})`}.</p>`;
     } catch (e) { out.innerHTML = `<p class="note">No signal – couldn't send. Try again when you're back online.</p>`; }
     go.disabled = false; go.textContent = "SEND"; showNow();
   });
